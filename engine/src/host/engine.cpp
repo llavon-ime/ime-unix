@@ -221,6 +221,12 @@ void Engine::select_candidate(ContextId context, int index) {
     apply_effect(context, *session, processor_.select_candidate(*session, config_, index));
 }
 
+void Engine::turn_candidate_page(ContextId context, int delta) {
+    auto* session = find(context);
+    if (session == nullptr) return;
+    apply_effect(context, *session, processor_.turn_candidate_page(*session, config_, delta));
+}
+
 void Engine::select_symbol(ContextId context, int index, std::uint64_t epoch) {
     auto* session = find(context);
     if (session == nullptr) return;
@@ -248,7 +254,7 @@ void Engine::activate(ContextId context) {
     host_.update_ui(context);
 }
 
-void Engine::deactivate(ContextId context) {
+void Engine::deactivate(ContextId context, bool client_committed) {
     if (memory_probe_context_ == context) memory_commit_history_.clear();
     if (memory_context_) memory_context_->invalidate();
     if (memory_probe_context_ == context) memory_probe_context_ = 0;
@@ -260,7 +266,7 @@ void Engine::deactivate(ContextId context) {
         memory_context_->set_active(false);
         memory_base_sequence_ = memory_context_->sequence();
     }
-    reset(context, InputResetReason::Deactivate, true);
+    reset(context, client_committed ? InputResetReason::ClientCommitted : InputResetReason::Deactivate, true);
 }
 
 void Engine::reset(ContextId context, InputResetReason reason, bool clear_context) {
@@ -387,7 +393,7 @@ void Engine::apply_effect(ContextId context, InputSession& session, const InputE
         // service only stores them once the personalization manager has set a
         // password and enabled encrypted collection.
         const bool allow_training = effect.training_sample && !host_.is_sensitive(context);
-        host_.commit(context, effect.commit);
+        if (!effect.committed_by_client) host_.commit(context, effect.commit);
         if (!host_.is_sensitive(context)) remember_sent_message(context, effect.commit);
         // The committed text lands in the client's document; clients that do
         // not draw the composition itself (Konsole, VTE) can still be located
@@ -711,7 +717,7 @@ void Engine::handle_prediction_response(ContextId context, std::uint64_t generat
         accepted = session->prediction.correlates(*prediction);
         if (accepted && session->prediction.matches_composition(
                             *prediction, session->buffer.raw_composition(), session->buffer.revision())) {
-            processor_.apply_prediction(*session, *prediction);
+            processor_.apply_prediction(*session, config_, *prediction);
         }
         // A correlated but stale response must not revert already-refined
         // characters to fallback. Editing initializes changed readings itself;

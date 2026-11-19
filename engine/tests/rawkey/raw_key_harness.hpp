@@ -173,8 +173,15 @@ public:
     void activate();
     // Choose another client without settling the previous client's text.
     void use_context(ContextId context);
+    // Linux focus loss: the addon deactivates the context.
     void focus_out();
+    // Linux focus loss after the client already committed its client preedit.
+    void client_committed_focus_out();
+    // macOS -commitComposition: (a click elsewhere, an app switch).
+    void commit_composition();
     void reset();
+    // Panel page control (arrows, scroll wheel), not a key.
+    void turn_candidate_page(int delta);
     InputSession* session() const;
 
     // MARK: Prediction and service

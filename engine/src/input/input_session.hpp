@@ -74,6 +74,16 @@ struct InputSession {
     std::u16string context_text;
     ContextSource context_source = ContextSource::None;
     PredictionState prediction;
+    // Model candidates that arrived for the segment whose candidate list is
+    // open. Reordering a list under the user's cursor would make a selection
+    // key pick a candidate they never saw, so they wait for the list to close
+    // and apply only if the composition is still the one they describe.
+    struct HeldCandidates {
+        std::size_t segment = 0;
+        std::size_t buffer_revision = 0;
+        std::vector<char32_t> candidates;
+    };
+    std::optional<HeldCandidates> held_candidates;
     // An explicit submission waits for both buffer and mixed-preview inference.
     // Any later edit or lifecycle boundary cancels this intent.
     std::optional<InputKey> deferred_commit;

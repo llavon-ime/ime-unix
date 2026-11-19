@@ -1,4 +1,5 @@
 #include "raw_key_harness.hpp"
+#include "text/utf.hpp"
 
 using namespace llavon::ime::rawkey;
 
@@ -229,4 +230,48 @@ RAWKEY_SUITE("candidate navigation tests", engine_test_candidate_navigation_test
         RAWKEY_ASSERT(state->prediction.revision > revision_before);
         RAWKEY_ASSERT(state->prediction.key == state->buffer.raw_composition());
 }
+}
+
+// Panel page controls (arrows, scroll wheel) turn the engine's page, so the
+// selection keys label the rows the panel shows instead of the first page.
+RAWKEY_SUITE("panel page controls keep selection keys on the shown page", panel_page_controls) {
+    Harness harness;
+    harness.set_config("SmartEnglish", "False");
+    harness.set_config("CandidatePageSize", "3");
+    harness.type("su3");
+    harness.key("space");
+    RAWKEY_ASSERT(harness.has_candidates());
+    const auto all = harness.session()->displayed_candidates;
+    RAWKEY_ASSERT(all.size() > 6);
+
+    harness.turn_candidate_page(1);
+    RAWKEY_ASSERT(harness.render_page() == 1);
+    // The cursor follows to the first row of the shown page.
+    RAWKEY_ASSERT(harness.cursor_index() == 0);
+    harness.turn_candidate_page(1);
+    RAWKEY_ASSERT(harness.render_page() == 2);
+    harness.turn_candidate_page(-1);
+    RAWKEY_ASSERT(harness.render_page() == 1);
+    RAWKEY_ASSERT(harness.candidate(0) == llavon::ime::u16_to_utf8(all[3]));
+    harness.key("2");
+    harness.expect_commit(llavon::ime::u16_to_utf8(all[4]));
+
+    // The symbol menu pages the same way.
+    Harness symbols;
+    symbols.set_config("SmartEnglish", "False");
+    symbols.set_config("CandidatePageSize", "3");
+    symbols.key("grave");
+    RAWKEY_ASSERT(symbols.has_candidates());
+    RAWKEY_ASSERT(symbols.render_page() == 0);
+    symbols.turn_candidate_page(1);
+    RAWKEY_ASSERT(symbols.render_page() == 1);
+    RAWKEY_ASSERT(symbols.cursor_index() == 0);
+
+    // Without an open list the control does nothing.
+    Harness idle;
+    idle.set_config("SmartEnglish", "False");
+    idle.type("su3");
+    idle.turn_candidate_page(1);
+    RAWKEY_ASSERT(!idle.has_candidates());
+    RAWKEY_ASSERT(idle.preedit() == "你");
 }

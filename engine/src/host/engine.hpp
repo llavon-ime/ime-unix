@@ -82,10 +82,15 @@ public:
     bool key_event(ContextId context, const InputKey& key);
     void select_candidate(ContextId context, int index);
     void select_symbol(ContextId context, int index, std::uint64_t epoch);
+    // Page control on the panel itself (arrows, scroll wheel); the engine owns
+    // the page so selection keys keep labelling the rows the panel shows.
+    void turn_candidate_page(ContextId context, int delta);
 
     // Input method lifecycle events.
     void activate(ContextId context);
-    void deactivate(ContextId context);
+    // Commits the visible composition. When the host reports that the client
+    // already inserted its client preedit (focus loss), it is only recorded.
+    void deactivate(ContextId context, bool client_committed = false);
     void reset(ContextId context, InputResetReason reason, bool clear_context);
 
     // Current panel state; hosts call this after update_ui().

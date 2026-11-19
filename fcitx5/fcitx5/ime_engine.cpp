@@ -208,6 +208,32 @@ private:
     std::function<void()> callback_;
 };
 
+// Panel page controls (arrows, scroll wheel, kimpanel, virtual keyboard) page
+// the list without a key event. Route them to the engine, which owns the page:
+// otherwise the panel shows one page while the selection keys still pick rows
+// of another. The engine redraws synchronously and replaces this list; some
+// callers (the virtual keyboard) hold no reference to it, so it may be
+// destroyed during the call. Run a copy of the callback and touch no member
+// afterwards.
+class EngineCandidateList final : public fcitx::CommonCandidateList {
+public:
+    explicit EngineCandidateList(std::function<void(int)> turn_page) : turn_page_(std::move(turn_page)) {}
+
+    void prev() override {
+        if (!hasPrev()) return;
+        const auto turn_page = turn_page_;
+        turn_page(-1);
+    }
+    void next() override {
+        if (!hasNext()) return;
+        const auto turn_page = turn_page_;
+        turn_page(1);
+    }
+
+private:
+    std::function<void(int)> turn_page_;
+};
+
 }  // namespace
 
 ImeEngine::ImeEngine(fcitx::Instance* instance)
@@ -358,7 +384,13 @@ void ImeEngine::activate(const fcitx::InputMethodEntry&, fcitx::InputContextEven
 void ImeEngine::deactivate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event) {
     auto* input_context_ptr = event.inputContext();
     if (input_context_ptr == nullptr) return;
-    engine_->deactivate(context_id(input_context_ptr));
+    // On focus loss Fcitx (or a client with ClientUnfocusCommit) has already
+    // committed the client preedit; committing it again would duplicate it,
+    // possibly into the newly focused field. A server-side preedit is not
+    // committed by anyone else, so the engine still commits that one.
+    const bool client_committed = event.type() == fcitx::EventType::InputContextFocusOut &&
+                                  !input_context_ptr->inputPanel().clientPreedit().empty();
+    engine_->deactivate(context_id(input_context_ptr), client_committed);
 }
 
 void ImeEngine::reset(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event) {
@@ -472,12 +504,13 @@ void ImeEngine::update_ui(ContextId context) {
         return;
     }
 
-    auto candidates = std::make_unique<fcitx::CommonCandidateList>();
+    const ContextId id = context;
+    auto candidates =
+        std::make_unique<EngineCandidateList>([this, id](int delta) { engine_->turn_candidate_page(id, delta); });
     candidates->setPageSize(state.page_size);
     candidates->setSelectionKey(selection_key_list(state.selection_keys));
     candidates->setLayoutHint(candidate_layout_hint(state.layout_hint));
 
-    const ContextId id = context;
     const auto target = state.candidate_target;
     const auto epoch = state.symbol_epoch;
     int index = 0;
@@ -501,7 +534,8 @@ void ImeEngine::update_ui(ContextId context) {
         ++index;
     }
     candidates->setPage(state.page);
-    if (state.cursor_visible) candidates->setGlobalCursorIndex(state.cursor);
+    // state.cursor is the row on the current page.
+    if (state.cursor_visible) candidates->setCursorIndex(state.cursor);
     panel.setCandidateList(std::move(candidates));
     input_context_ptr->updateUserInterface(fcitx::UserInterfaceComponent::InputPanel);
 }

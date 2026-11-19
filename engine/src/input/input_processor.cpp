@@ -258,6 +258,24 @@ InputEffect InputProcessor::select_candidate(InputSession& session, const Config
     return effect_;
 }
 
+InputEffect InputProcessor::turn_candidate_page(InputSession& session, const Config& config, int delta) {
+    session_ = &session;
+    config_ = &config;
+    effect_ = InputEffect{};
+    if (session.symbol_menu.active() || candidate_list_active(session)) {
+        // Same landing row as Page_Up/Page_Down, so the selection keys label
+        // the page the panel shows.
+        if (page_candidates(delta)) {
+            (void)set_candidate_cursor(candidate_page_offset(session, config));
+            redraw();
+        }
+        consume();
+    }
+    session_ = nullptr;
+    config_ = nullptr;
+    return effect_;
+}
+
 InputEffect InputProcessor::select_symbol(InputSession& session, const Config& config, int index,
                                            std::uint64_t epoch) {
     session_ = &session;
@@ -275,15 +293,27 @@ InputEffect InputProcessor::reset(InputSession& session, const Config& config, I
     config_ = &config;
     effect_ = InputEffect{};
 
-    const bool complete_composition = !session.buffer.empty() && !session.buffer.has_unfinished_reading();
-    const bool should_commit = reason == InputResetReason::Deactivate ||
-                               (reason == InputResetReason::FocusOut &&
-                                (!session.pending_token.empty() || complete_composition));
-    if (should_commit) {
-        if (!session.pending_token.empty()) observe_quotes(session.quotes, pending_rendered_text(session));
+    if (reason == InputResetReason::ClientCommitted) {
+        // The client inserted the preedit exactly as displayed, unfinished
+        // readings included. Quote sides and training follow that text; a
+        // sample is only built when every reading was converted.
+        auto text = current_preedit(session);
+        if (!text.empty()) {
+            if (!session.pending_token.empty()) observe_quotes(session.quotes, pending_rendered_text(session));
+            effect_.training_sample = commit_training_sample(session, text);
+            commit_text(std::move(text));
+            effect_.committed_by_client = true;
+        }
+    } else if (reason != InputResetReason::Explicit) {
+        // Leaving the field keeps what the user can already read: converted
+        // characters, literals and pending smart input. Only unfinished
+        // readings are dropped, never the text around them.
         auto text = composition_with_pending(session.buffer, pending_rendered_text(session), true);
-        effect_.training_sample = commit_training_sample(session, text);
-        commit_text(std::move(text));
+        if (!text.empty()) {
+            if (!session.pending_token.empty()) observe_quotes(session.quotes, pending_rendered_text(session));
+            effect_.training_sample = commit_training_sample(session, text);
+            commit_text(std::move(text));
+        }
     }
 
     session.buffer.clear();
@@ -787,6 +817,7 @@ bool InputProcessor::transition_to(InputStateKind state) {
     if (state_observer_) state_observer_(previous, state);
     if (state == InputStateKind::ChoosingCandidate) {
         if (previous != InputStateKind::ChoosingCandidate) {
+            session_->held_candidates.reset();
             reset_candidate_view();
             if (const auto target = current_candidate_target(*session_, *config_)) {
                 if (const auto selected = session_->buffer.segment_selected_index(*target)) {
@@ -795,6 +826,7 @@ bool InputProcessor::transition_to(InputStateKind state) {
             }
         }
     } else {
+        if (previous == InputStateKind::ChoosingCandidate) apply_held_candidates();
         session_->displayed_candidates.clear();
         reset_candidate_view();
     }
@@ -1288,16 +1320,43 @@ void InputProcessor::apply_fallback_candidates(InputSession& session, std::size_
     (void)session.buffer.refresh_segment_candidates(segment_index, predictions[segment_index].candidates);
 }
 
-void InputProcessor::apply_prediction(InputSession& session, const protocol::Prediction& prediction) {
+void InputProcessor::apply_prediction(InputSession& session, const Config& config,
+                                      const protocol::Prediction& prediction) {
+    // The open list keeps its order; its segment takes the model's ranking
+    // once the list closes (see transition_to).
+    const auto open_target = session.choosing_candidate() && !session.mixed_decision.active() &&
+                                     !session.symbol_menu.active()
+                                 ? current_candidate_target(session, config)
+                                 : std::nullopt;
+    bool held = false;
     for (std::size_t i = 0; i < session.prediction.segment_indices.size(); ++i) {
         const auto index = session.prediction.segment_indices[i];
         if (index >= session.buffer.segments().size()) continue;
         const auto& segment = session.buffer.segments()[index];
         // Keep the table's homophones in the candidate list so the user can
         // always pick another character, even after a model response.
-        (void)session.buffer.refresh_segment_candidates(
-            index, fallback_.merge_model_candidates(segment, prediction.candidates[i]));
+        auto merged = fallback_.merge_model_candidates(segment, prediction.candidates[i]);
+        if (open_target && *open_target == index) {
+            session.held_candidates = InputSession::HeldCandidates{index, 0, std::move(merged)};
+            held = true;
+            continue;
+        }
+        (void)session.buffer.refresh_segment_candidates(index, std::move(merged));
     }
+    // Refreshing the other segments advanced the revision; the held ranking
+    // describes the composition as it is now.
+    if (held) session.held_candidates->buffer_revision = session.buffer.revision();
+}
+
+void InputProcessor::apply_held_candidates() {
+    auto held = std::move(session_->held_candidates);
+    session_->held_candidates.reset();
+    if (!held || held->buffer_revision != session_->buffer.revision()) return;
+    if (!session_->buffer.refresh_segment_candidates(held->segment, std::move(held->candidates))) return;
+    apply_phrase_override(*session_);
+    // A request still in flight was built before this refresh and will no
+    // longer match the buffer; have it repeated instead of dropped.
+    mark_prediction_dirty();
 }
 
 void InputProcessor::reset_state(InputSession& session, const Config& config) {

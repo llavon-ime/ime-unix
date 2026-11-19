@@ -483,6 +483,19 @@ void Harness::focus_out() {
     engine_->deactivate(context_);
 }
 
+void Harness::client_committed_focus_out() {
+    engine_->deactivate(context_, true);
+}
+
+void Harness::commit_composition() {
+    engine_->reset(context_, InputResetReason::FocusOut, true);
+}
+
+void Harness::turn_candidate_page(int delta) {
+    engine_->turn_candidate_page(context_, delta);
+    drain();
+}
+
 void Harness::reset() {
     engine_->reset(context_, InputResetReason::Explicit, true);
 }

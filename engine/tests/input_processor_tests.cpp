@@ -312,7 +312,7 @@ int run_input_processor_process_tests() {
     session.prediction.segment_indices = {0};
     Prediction prediction;
     prediction.candidates = {{U'你', U'擬'}};
-    processor.apply_prediction(session, prediction);
+    processor.apply_prediction(session, config, prediction);
     ok = ok && !session.buffer.segment_candidates(0)->empty();
     {
         const auto* merged_candidates = session.buffer.segment_candidates(0);
@@ -404,7 +404,7 @@ int run_input_processor_process_tests() {
         pinned.prediction.segment_indices = {0, 1};
         Prediction pinned_prediction;
         pinned_prediction.candidates = {{U'擬'}, {U'號'}};
-        processor.apply_prediction(pinned, pinned_prediction);
+        processor.apply_prediction(pinned, config, pinned_prediction);
         processor.apply_phrase_override(pinned);
         ok = ok && pinned.buffer.rendered_composition().rfind(u"你好", 0) == 0;
         {
@@ -428,7 +428,7 @@ int run_input_processor_process_tests() {
         pinned.prediction.segment_indices = {0, 1, 2};
         Prediction extended_prediction;
         extended_prediction.candidates = {{U'擬'}, {U'號'}, {U'泥'}};
-        processor.apply_prediction(pinned, extended_prediction);
+        processor.apply_prediction(pinned, config, extended_prediction);
         processor.apply_phrase_override(pinned);
         ok = ok && pinned.buffer.rendered_composition().rfind(u"你好", 0) == 0;
         ok = ok && pinned.buffer.rendered_composition().size() == 3;
@@ -464,7 +464,7 @@ int run_input_processor_process_tests() {
         middle.prediction.segment_indices = {0, 1, 2};
         Prediction middle_prediction;
         middle_prediction.candidates = {{U'擬'}, {U'擬'}, {U'號'}};
-        processor.apply_prediction(middle, middle_prediction);
+        processor.apply_prediction(middle, config, middle_prediction);
         processor.apply_phrase_override(middle);
         ok = ok && middle.buffer.rendered_composition() == std::u16string(u"擬你好");
 

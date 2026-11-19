@@ -114,9 +114,14 @@ struct InputEffect {
         std::vector<Entry> entries;
     };
     std::optional<CommitSample> training_sample;
+    // The client already inserted `commit` itself (its client preedit on
+    // focus loss): record it like a commit, but do not insert it again.
+    bool committed_by_client = false;
 };
 
-enum class InputResetReason { Explicit, FocusOut, Deactivate };
+// ClientCommitted: the host reports that the client inserted the displayed
+// preedit itself, so the composition is recorded but not committed again.
+enum class InputResetReason { Explicit, FocusOut, Deactivate, ClientCommitted };
 
 // Routes keys into an InputSession. Every input rule lives here so it can be
 // tested without a frontend; the engine only applies the returned effects.
@@ -134,6 +139,9 @@ public:
     // Candidate activation from the input panel (mouse or selection key).
     [[nodiscard]] InputEffect select_candidate(InputSession& session, const Config& config, int index);
     [[nodiscard]] InputEffect select_symbol(InputSession& session, const Config& config, int index, std::uint64_t epoch);
+    // Page control from the input panel (arrows, scroll wheel): turns the open
+    // candidate list or symbol menu by whole pages, like Page_Up/Page_Down.
+    [[nodiscard]] InputEffect turn_candidate_page(InputSession& session, const Config& config, int delta);
 
     // Lifecycle operations initiated by the frontend adapter.
     [[nodiscard]] InputEffect reset(InputSession& session, const Config& config, InputResetReason reason,
@@ -143,7 +151,7 @@ public:
     // Prediction support: fallback candidates, model candidates, and phrase
     // overrides.
     void apply_fallback_candidates(InputSession& session, std::size_t segment_index, bool preserve_existing = false);
-    void apply_prediction(InputSession& session, const protocol::Prediction& prediction);
+    void apply_prediction(InputSession& session, const Config& config, const protocol::Prediction& prediction);
     void apply_phrase_override(InputSession& session);
 
     // State synchronization used outside key routing: focus changes and panel
@@ -179,6 +187,7 @@ private:
     void mark_prediction_dirty();
 
     bool transition_to(InputStateKind state);
+    void apply_held_candidates();
     void reset_candidate_view();
     std::size_t candidate_count() const;
     bool page_candidates(int delta, bool preserve_cursor_offset = false);

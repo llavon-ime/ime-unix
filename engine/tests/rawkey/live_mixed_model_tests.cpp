@@ -286,6 +286,49 @@ RAWKEY_SUITE("deferred commit falls back once when the model reports failure", d
     }
 }
 
+// A model answer arriving while the candidate list is open must not reorder
+// the rows under the cursor: the selection key picks what the user sees. The
+// answer takes effect once the list closes without a choice.
+RAWKEY_SUITE("an open candidate list keeps its order when the model answers late", open_list_late_prediction) {
+    for (const std::string close : {"select", "escape"}) {
+        ScriptService service(true);
+        HarnessOptions options;
+        options.config.smart_english = false;
+        options.socket_path = service.socket.string();
+        Harness harness(options);
+        harness.type("su3");
+        wait_request(harness, service);
+        RAWKEY_ASSERT(harness.preedit() == "你");
+        harness.key("Down");
+        RAWKEY_ASSERT(harness.has_candidates());
+        harness.key("Down");
+        RAWKEY_ASSERT(harness.cursor_index() == 1);
+        const auto shown = harness.candidates();
+        const auto picked = harness.candidate(1);
+        RAWKEY_ASSERT(picked != "擬");
+
+        service.release();
+        RAWKEY_ASSERT(harness.pump_until([&] { return !harness.session()->prediction.pending; }));
+        RAWKEY_ASSERT(harness.candidates() == shown);
+        RAWKEY_ASSERT(harness.cursor_index() == 1);
+        RAWKEY_ASSERT(harness.preedit() == "你");
+
+        std::string expected = picked;
+        if (close == "select") {
+            harness.key("2");
+        } else {
+            harness.key("Escape");
+            RAWKEY_ASSERT(!harness.has_candidates());
+            // The held ranking applies to the unchanged composition.
+            RAWKEY_ASSERT(harness.preedit() == "擬");
+            expected = "擬";
+        }
+        if (!harness.composition_empty()) harness.key("Return");
+        RAWKEY_ASSERT(harness.pump_until([&] { return !harness.commits().empty(); }));
+        RAWKEY_ASSERT(harness.commits() == std::vector<std::string>{expected});
+    }
+}
+
 RAWKEY_SUITE("deferred commit is cancelled by edits reset detach and settings", deferred_model_cancellation) {
     for (const std::string action : {"edit", "escape", "reset", "detach", "settings", "transport"}) {
         ScriptService service(true);
