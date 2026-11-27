@@ -37,6 +37,7 @@ struct AtspiLibrary {
     using Init = void (*)();
     using IsInitialized = gboolean (*)();
     using SetTimeout = void (*)(gint, gint);
+    using SetMainContext = void (*)(GMainContext*);
     using Exit = void (*)();
     using GetDesktopCount = gint (*)();
     using GetDesktop = AtspiAccessible* (*)(gint);
@@ -67,6 +68,7 @@ struct AtspiLibrary {
         LLAVON_IME_LOAD_ATSPI(init, atspi_init)
         LLAVON_IME_LOAD_ATSPI(is_initialized, atspi_is_initialized)
         LLAVON_IME_LOAD_ATSPI(set_timeout, atspi_set_timeout)
+        LLAVON_IME_LOAD_ATSPI(set_main_context, atspi_set_main_context)
         LLAVON_IME_LOAD_ATSPI(exit, atspi_exit)
         LLAVON_IME_LOAD_ATSPI(get_desktop_count, atspi_get_desktop_count)
         LLAVON_IME_LOAD_ATSPI(get_desktop, atspi_get_desktop)
@@ -93,6 +95,7 @@ struct AtspiLibrary {
     Init init = nullptr;
     IsInitialized is_initialized = nullptr;
     SetTimeout set_timeout = nullptr;
+    SetMainContext set_main_context = nullptr;
     Exit exit = nullptr;
     GetDesktopCount get_desktop_count = nullptr;
     GetDesktop get_desktop = nullptr;
@@ -455,6 +458,12 @@ private:
                 owner_.set_availability(AccessibilityAvailability::Unavailable, "atspi-init-failed");
                 break;
             }
+            // atspi_init() attaches the a11y bus and its deferred event queue
+            // to g_main_context_default(), which nothing iterates inside the
+            // host. Left there, listener events are never delivered and pile
+            // up undispatched, the bus socket stops being drained, and the
+            // worker ends up spinning a core. Move the bus onto this loop.
+            api_.set_main_context(context_);
             api_.set_timeout(1000, 1000);
 
             GError* error = nullptr;
@@ -485,10 +494,12 @@ private:
         ready_cv_.notify_all();
         if (!ok) {
             if (listener != nullptr) g_object_unref(listener);
+            const bool initialized = api_.is_initialized();
+            if (initialized) api_.set_main_context(nullptr);
             g_main_context_pop_thread_default(context_);
             g_main_context_unref(context_);
             context_ = nullptr;
-            if (api_.is_initialized()) api_.exit();
+            if (initialized) api_.exit();
             return;
         }
 
@@ -504,6 +515,9 @@ private:
         g_object_unref(listener);
         g_main_loop_unref(loop_);
         loop_ = nullptr;
+        // Detach the bus before the context goes away; libatspi keeps the
+        // pointer and would otherwise attach later sources to a freed context.
+        api_.set_main_context(nullptr);
         api_.exit();
         g_main_context_pop_thread_default(context_);
         g_main_context_unref(context_);

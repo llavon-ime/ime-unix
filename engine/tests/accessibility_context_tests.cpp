@@ -3,14 +3,23 @@
 #include "text/utf.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+
+#ifdef LLAVON_IME_TEST_FAKE_ATSPI_PATH
+#include <dlfcn.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
 
 namespace llavon::ime {
 namespace {
@@ -299,6 +308,71 @@ bool test_max_code_units_can_be_retuned() {
     return ok;
 }
 
+#ifdef LLAVON_IME_TEST_FAKE_ATSPI_PATH
+// libatspi queues bus events on the context passed to atspi_set_main_context,
+// or on g_main_context_default() otherwise. The host never iterates the
+// default context, so the backend must hand libatspi its own worker loop or
+// events never arrive while the undispatched queue grows without bound.
+bool test_atspi_events_reach_worker_loop() {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("llavon-ime-fake-a11y-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    const auto socket_path = (dir / "bus").string();
+    std::filesystem::remove(socket_path);
+    const int listener = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+    bool ok = check(listener >= 0 &&
+                        ::bind(listener, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0 &&
+                        ::listen(listener, 4) == 0,
+                    "the fake accessibility bus listens");
+
+    void* fake = ::dlopen(LLAVON_IME_TEST_FAKE_ATSPI_PATH, RTLD_NOW | RTLD_LOCAL);
+    ok &= check(fake != nullptr, "the fake libatspi loads");
+    using Emit = void (*)(const char*);
+    using HasMainContext = int (*)();
+    const auto emit = fake ? reinterpret_cast<Emit>(::dlsym(fake, "llavon_fake_atspi_emit_text")) : nullptr;
+    const auto has_main_context =
+        fake ? reinterpret_cast<HasMainContext>(::dlsym(fake, "llavon_fake_atspi_has_main_context")) : nullptr;
+    ok &= check(emit != nullptr && has_main_context != nullptr, "the fake libatspi exposes its test hooks");
+
+    if (ok) {
+        const std::string address = "unix:path=" + socket_path;
+        ScopedEnv bus("AT_SPI_BUS_ADDRESS", address.c_str());
+        ScopedEnv library("LLAVON_IME_ATSPI_LIBRARY", LLAVON_IME_TEST_FAKE_ATSPI_PATH);
+        ScopedEnv disable("LLAVON_IME_DISABLE_ATSPI", nullptr);
+        ScopedEnv sample("LLAVON_IME_CONTEXT_SAMPLE_FILE", nullptr);
+        ScopedEnv legacy("LLAVON_IME_ATSPI_SAMPLE_FILE", nullptr);
+
+        auto provider = make_provider(64);
+        ok &= check(provider->start(), "the AT-SPI backend starts against the fake library");
+        ok &= check(provider->availability().availability == AccessibilityAvailability::Available,
+                    "the AT-SPI backend reports Available");
+        ok &= check(has_main_context() != 0, "libatspi is moved onto the worker's main context");
+        provider->set_active(true);
+
+        emit("前文脈絡");
+        bool delivered = false;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (!delivered && std::chrono::steady_clock::now() < deadline) {
+            const auto latest = provider->latest();
+            delivered = latest.has_value() && latest->usable && latest->text == u"前文脈絡";
+            if (!delivered) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ok &= check(delivered, "an AT-SPI event is dispatched and publishes the focused text");
+
+        provider->stop();
+        ok &= check(!provider->running(), "stop() ends the AT-SPI backend");
+        ok &= check(has_main_context() == 0, "stop() detaches libatspi from the worker's context");
+    }
+
+    if (listener >= 0) ::close(listener);
+    std::filesystem::remove_all(dir);
+    return ok;
+}
+#endif
+
 }  // namespace
 }  // namespace llavon::ime
 
@@ -316,6 +390,9 @@ int run_accessibility_context_tests() {
     ok &= test_file_sample_bounded_utf16();
     ok &= test_active_gating();
     ok &= test_concurrent_access();
+#ifdef LLAVON_IME_TEST_FAKE_ATSPI_PATH
+    ok &= test_atspi_events_reach_worker_loop();
+#endif
     if (ok) std::printf("accessibility context tests passed\n");
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

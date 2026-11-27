@@ -54,6 +54,19 @@ add_test(NAME llavon_ime_tests COMMAND llavon_ime_tests)
 set_tests_properties(llavon_ime_tests PROPERTIES
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
+# A fake libatspi lets the suite drive the AT-SPI backend's event path without
+# a desktop accessibility bus.
+if(TARGET PkgConfig::ATSPI_GLIB AND ATSPI_FOUND AND NOT WIN32 AND NOT APPLE)
+    add_library(llavon_ime_fake_atspi MODULE fake_atspi.cpp)
+    llavon_ime_enable_warnings(llavon_ime_fake_atspi)
+    target_compile_features(llavon_ime_fake_atspi PRIVATE cxx_std_23)
+    target_include_directories(llavon_ime_fake_atspi SYSTEM PRIVATE ${ATSPI_INCLUDE_DIRS})
+    target_link_libraries(llavon_ime_fake_atspi PRIVATE PkgConfig::ATSPI_GLIB)
+    add_dependencies(llavon_ime_tests llavon_ime_fake_atspi)
+    target_compile_definitions(llavon_ime_tests PRIVATE
+        LLAVON_IME_TEST_FAKE_ATSPI_PATH="$<TARGET_FILE:llavon_ime_fake_atspi>")
+endif()
+
 # The standard raw-key suite: every frontend behaviour test lives here, drives
 # keys through the harness and can start a real prediction service. It is
 # host-free, so Linux and macOS run the same suites.
