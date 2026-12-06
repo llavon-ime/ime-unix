@@ -41,6 +41,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         message(FATAL_ERROR "LLAVON_LORA_COMMIT must be a 40-digit pinned commit")
     endif()
     set(LLAVON_IME_INSTALLED_LORA_TRAINER_PATH "${CMAKE_INSTALL_FULL_LIBDIR}/llavon-ime/tools/lora/llavon-lora")
+    set(LLAVON_IME_INSTALLED_MODEL_PATH "" CACHE FILEPATH "Installed default GGUF model path")
     # EncodingTables for training rows; uses the installed llama.cpp package
     # without rebuilding it.
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../ime-core" "${CMAKE_CURRENT_BINARY_DIR}/ime-core" EXCLUDE_FROM_ALL)
@@ -77,6 +78,9 @@ set_target_properties(llavon_lora_widgets PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(llavon_lora_widgets PUBLIC Qt6::Widgets Qt6::Network nlohmann_json::nlohmann_json PRIVATE utf8cpp::utf8cpp)
 target_include_directories(llavon_lora_widgets PUBLIC "${engine_src}")
 target_compile_definitions(llavon_lora_widgets PRIVATE
+    # The installed model, to recognize a path an upgrade removed (see
+    # effective_model_path). Empty keeps every configured path as it is.
+    LLAVON_SETTINGS_INSTALLED_MODEL="${LLAVON_IME_INSTALLED_MODEL_PATH}"
     LLAVON_SETTINGS_INSTALLED_TABLE="${CMAKE_INSTALL_FULL_DATADIR}/llavon-ime/tables/bopomofo_char.json"
     LLAVON_SETTINGS_SOURCE_TABLE="${CMAKE_CURRENT_SOURCE_DIR}/../../../../ime-core/table/bopomofo_char.json")
 if(NOT APPLE)

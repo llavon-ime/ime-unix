@@ -117,6 +117,7 @@ mkdir -p "${PKGROOT}" "${DIST_DIR}"
 echo "Building the native input method app..."
 LLAVON_IME_VERSION="${VERSION}" \
 LLAVON_IME_BUNDLE_ID="${BUNDLE_ID}" \
+LLAVON_IME_INSTALLED_MODEL_PATH="${MODEL_INSTALL_PATH}" \
     "${ROOT_DIR}/macos/scripts/build-native-app.sh"
 
 app_source="${ROOT_DIR}/dist/macos/${APP_NAME}.app"

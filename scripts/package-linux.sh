@@ -91,7 +91,8 @@ cmake \
     -DVCPKG_OVERLAY_TRIPLETS="${ROOT_DIR}/ime-unix-service/triplets" \
     -DVCPKG_MANIFEST_FEATURES=llama-vulkan \
     -DIME_UNIX_SERVICE_BUILD_TESTS=ON \
-    -DLLAVON_IME_INSTALLED_LORA_TRAINER_PATH="${PRIVATE_LIBDIR}/llavon-ime/tools/lora/llavon-lora"
+    -DLLAVON_IME_INSTALLED_LORA_TRAINER_PATH="${PRIVATE_LIBDIR}/llavon-ime/tools/lora/llavon-lora" \
+    -DLLAVON_IME_INSTALLED_MODEL_PATH="${MODEL_INSTALL_PATH}"
 cmake --build "${SERVICE_BUILD_DIR}"
 ctest --test-dir "${SERVICE_BUILD_DIR}" --output-on-failure
 DESTDIR="${PKGROOT}" cmake --install "${SERVICE_BUILD_DIR}"

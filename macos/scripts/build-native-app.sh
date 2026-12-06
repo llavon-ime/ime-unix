@@ -21,6 +21,10 @@ SYSTEM_INSTALL_DIR="${LLAVON_IME_SYSTEM_INSTALL_DIR:-/Library/Input Methods}"
 SYSTEM_PAYLOAD_DIR="${LLAVON_IME_SYSTEM_PAYLOAD_DIR:-/Library/Application Support/llavon-ime/payload}"
 TIS_TOOL="${BUILD_DIR}/llavon-ime-tis"
 UPDATES_ENABLED="${LLAVON_IME_ENABLE_UPDATES:-0}"
+# The model the package installs (EngineBridge.installedModelPath). The engine
+# falls back to it when the configured model is missing or was built for
+# another base model, and passes it to the service as --fallback-model.
+INSTALLED_MODEL_PATH="${LLAVON_IME_INSTALLED_MODEL_PATH:-/Library/Application Support/llavon-ime/models/llavon-ime-v2-250m-Q4_K_M.gguf}"
 source "${ROOT_DIR}/macos/scripts/sparkle-config.sh"
 
 for argument in "$@"; do
@@ -119,7 +123,8 @@ cmake -S "${ROOT_DIR}/engine" -B "${ENGINE_BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
     -DCMAKE_TOOLCHAIN_FILE="${ROOT_DIR}/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-    -DLLAVON_IME_ENGINE_BUILD_TESTS=OFF
+    -DLLAVON_IME_ENGINE_BUILD_TESTS=OFF \
+    -DLLAVON_IME_INSTALLED_MODEL_PATH="${INSTALLED_MODEL_PATH}"
 cmake --build "${ENGINE_BUILD_DIR}" --target llavon_ime_engine --parallel 2
 
 echo "Compiling the input method..."

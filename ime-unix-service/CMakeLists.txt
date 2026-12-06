@@ -84,6 +84,8 @@ endif()
 set(LLAVON_IME_INSTALLED_LORA_TRAINER_PATH
     "${CMAKE_INSTALL_FULL_LIBDIR}/llavon-ime/tools/lora/llavon-lora"
     CACHE FILEPATH "Installed LoRA trainer executable matching the pinned submodule commit")
+# Lets the settings window recognize the installed model of an earlier release.
+set(LLAVON_IME_INSTALLED_MODEL_PATH "" CACHE FILEPATH "Installed default GGUF model path")
 
 add_executable(llavon-ime-lora
     src/training/lora_cli.cpp

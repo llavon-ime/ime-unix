@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include "config/config.hpp"
@@ -482,6 +483,35 @@ int run_config_tests() {
         const auto explicit_path =
             llavon::ime::config_from_json(nlohmann::json::parse(R"({"model_path":"/tmp/explicit.gguf"})"));
         ok = ok && explicit_path.model_path == "/tmp/explicit.gguf";
+    }
+
+    // Settings saved by an earlier release name that release's installed
+    // model. Once the package replaced it, the current installed model is
+    // used; a missing model anywhere else keeps its path.
+    {
+        const auto root = std::filesystem::temp_directory_path() /
+                          ("llavon-ime-model-path-" + std::to_string(::getpid()));
+        std::filesystem::remove_all(root);
+        std::filesystem::create_directories(root / "models");
+        std::filesystem::create_directories(root / "personal");
+        const auto installed = (root / "models" / "current.gguf").string();
+        std::ofstream(installed) << "gguf";
+        std::ofstream(root / "models" / "kept.gguf") << "gguf";
+        std::ofstream(root / "personal" / "tuned.gguf") << "gguf";
+        using llavon::ime::effective_model_path;
+        ok = ok && effective_model_path("", installed) == installed;
+        ok = ok && effective_model_path((root / "models" / "retired.gguf").string(), installed) == installed;
+        ok = ok && effective_model_path((root / "models" / "." / "retired.gguf").string(), installed) == installed;
+        ok = ok && effective_model_path((root / "models" / "kept.gguf").string(), installed) ==
+                       (root / "models" / "kept.gguf").string();
+        ok = ok && effective_model_path((root / "personal" / "tuned.gguf").string(), installed) ==
+                       (root / "personal" / "tuned.gguf").string();
+        ok = ok && effective_model_path((root / "offline" / "missing.gguf").string(), installed) ==
+                       (root / "offline" / "missing.gguf").string();
+        // Without an installed model nothing can replace the configured path.
+        ok = ok && effective_model_path((root / "models" / "retired.gguf").string(), "") ==
+                       (root / "models" / "retired.gguf").string();
+        std::filesystem::remove_all(root);
     }
 
     const auto invalid = llavon::ime::config_from_json(nlohmann::json::parse(

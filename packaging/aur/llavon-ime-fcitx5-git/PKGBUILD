@@ -52,6 +52,7 @@ build() {
         -DCMAKE_TOOLCHAIN_FILE="${srcdir}/${_srcname}/vcpkg/scripts/buildsystems/vcpkg.cmake" \
         -DVCPKG_MANIFEST_FEATURES=llama-vulkan \
         -DLLAVON_IME_WARNINGS_AS_ERRORS=ON \
+        -DLLAVON_IME_INSTALLED_MODEL_PATH="/usr/share/llavon-ime/models/${_model_file}" \
         -DIME_UNIX_SERVICE_BUILD_TESTS=ON
     cmake --build unix-service-build
 

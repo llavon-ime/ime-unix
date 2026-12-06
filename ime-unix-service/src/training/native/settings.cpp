@@ -102,10 +102,16 @@ QJsonObject SettingsStore::load() {
 #ifdef Q_OS_MACOS
     const auto json = configSnapshot_.isEmpty() ? nlohmann::json::object() : nlohmann::json::parse(configSnapshot_.toStdString());
     if (!json.is_object()) throw std::runtime_error("設定檔必須是 JSON 物件");
-    const auto result = qtJson(llavon::ime::to_json(llavon::ime::config_from_json(json)));
+    auto result = qtJson(llavon::ime::to_json(llavon::ime::config_from_json(json)));
 #else
-    const auto result = qtJson(llavon::ime::to_json(llavon::ime::load_config()));
+    auto result = qtJson(llavon::ime::to_json(llavon::ime::load_config()));
 #endif
+    // Settings saved by an earlier release may name that release's installed
+    // model, which the upgrade removed. The input method uses the current one
+    // then, so show it as the default (empty) and drop the path on save.
+    const auto configured = result.value("model_path").toString().toStdString();
+    if (!configured.empty() && llavon::ime::effective_model_path(configured, LLAVON_SETTINGS_INSTALLED_MODEL) != configured)
+        result["model_path"] = QString();
     configLoaded_ = true;
     return result;
 }

@@ -132,7 +132,7 @@ std::string installed_default_model_path() {
 }
 
 Config with_default_model(Config cfg) {
-    if (cfg.model_path.empty()) cfg.model_path = installed_default_model_path();
+    cfg.model_path = effective_model_path(std::move(cfg.model_path), installed_default_model_path());
     return cfg;
 }
 
@@ -211,6 +211,20 @@ std::vector<std::filesystem::path> fcitx_config_paths() {
 }  // namespace
 
 std::string installed_model_path() { return installed_default_model_path(); }
+
+std::string effective_model_path(std::string configured, const std::string& installed) {
+    if (installed.empty()) return configured;
+    if (configured.empty()) return installed;
+    // The package owns the installed model's directory and replaces its model
+    // on upgrade. A missing file there is the default of an earlier release,
+    // which settings saved back then still name.
+    const std::filesystem::path path(configured);
+    std::error_code error;
+    if (path.lexically_normal().parent_path() == std::filesystem::path(installed).lexically_normal().parent_path() &&
+        !std::filesystem::exists(path, error) && !error)
+        return installed;
+    return configured;
+}
 
 Config default_config() {
     Config cfg;

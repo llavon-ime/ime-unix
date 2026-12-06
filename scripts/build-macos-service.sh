@@ -220,6 +220,7 @@ echo "Building and testing ime-unix-service (Metal; the first build can take a w
     cd "${ROOT_DIR}/ime-unix-service"
     cmake --preset macos -DIME_UNIX_SERVICE_BUILD_TESTS=ON \
         -DLLAVON_IME_INSTALLED_LORA_TRAINER_PATH="${LORA_TRAINER_DIR}/llavon-lora" \
+        -DLLAVON_IME_INSTALLED_MODEL_PATH="${MODEL_INSTALL_PATH}" \
         ${LLAVON_DEBUG_FLAG}
     cmake --build --preset macos --parallel 2
     ctest --test-dir build/macos --output-on-failure

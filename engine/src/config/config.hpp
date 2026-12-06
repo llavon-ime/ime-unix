@@ -68,6 +68,10 @@ Config default_config();
 Config load_config();
 // The model installed with the input method, or empty when it is absent.
 std::string installed_model_path();
+// The model to load for a configured path: the installed one when the path is
+// empty, or names a file no longer present in the installed model's directory
+// (the default of an earlier release). Any other path is kept as configured.
+std::string effective_model_path(std::string configured, const std::string& installed);
 nlohmann::json to_json(const Config& cfg);
 Config config_from_json(const nlohmann::json& json);
 std::filesystem::path config_path();
