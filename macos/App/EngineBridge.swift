@@ -69,9 +69,9 @@ final class EngineBridge: EngineCore {
         configRootURL.appendingPathComponent("llavon-ime/phrase_overrides.txt")
     }
 
-    // Effective prediction context window; the surrounding sample and the
-    // service runtime follow the settings file, like the fcitx5 addon.
-    private(set) var contextLength = 512
+    // Prior text sampled for a prediction (kPredictionContextLength in the
+    // engine). Not a setting: the model runs with its own training length.
+    let contextLength = 4096
 
     func startResolved() {
         let configJson = effectiveConfigJSON()
@@ -106,20 +106,7 @@ final class EngineBridge: EngineCore {
             configJson = String(data: data, encoding: .utf8)
         }
         let effectiveModelPath = configuredModelPath(in: configJson) ?? installedModelPath()
-        let filled = ConfigJSON.fillingModelPath(configJson, with: effectiveModelPath)
-        if let length = configuredContextLength(in: filled) {
-            contextLength = length
-        }
-        return filled
-    }
-
-    private func configuredContextLength(in json: String?) -> Int? {
-        guard let json, let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = object["context_length"] as? Int, value > 0 else {
-            return nil
-        }
-        return value
+        return ConfigJSON.fillingModelPath(configJson, with: effectiveModelPath)
     }
 
     // MARK: - Prediction service
@@ -171,7 +158,7 @@ final class EngineBridge: EngineCore {
 
     private func installedModelPath() -> String? {
         firstExisting([
-            supportRoot + "/models/llavon-ime-llama-250m-Q4_K_M.gguf",
+            supportRoot + "/models/llavon-ime-v2-250m-Q4_K_M.gguf",
         ])
     }
 

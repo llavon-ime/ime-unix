@@ -17,6 +17,10 @@
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QInputDialog>
+#include <QStandardItemModel>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -415,6 +419,13 @@ QWidget* Manager::recordsPage() {
     layout->addWidget(credentialError_);
     for (auto* field : {password_, confirmation_})
         connect(field, &QLineEdit::textEdited, credentialError_, &QWidget::hide);
+    // Same JSON as the Windows manager's export: every stored record, decrypted.
+    auto* exports = new QHBoxLayout;
+    exportTraining_ = button(QStringLiteral("匯出訓練資料…"), "exportTrainingData");
+    exportTraining_->setToolTip(QStringLiteral("匯出所有已儲存記錄，包含已訓練與已排除資料。JSON 為未加密明文。"));
+    exports->addWidget(exportTraining_); exports->addStretch();
+    layout->addLayout(exports);
+    connect(exportTraining_, &QPushButton::clicked, this, &Manager::exportTrainingData);
     // Until a password exists there is nothing to filter or page through.
     recordsBody_ = new QWidget; recordsBody_->hide();
     auto* bodyRows = new QVBoxLayout(recordsBody_); bodyRows->setContentsMargins(0, 0, 0, 0); bodyRows->setSpacing(12);
@@ -518,6 +529,19 @@ QWidget* Manager::trainingPage() {
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 14, 0);
     layout->setSpacing(16);
+    retrain_ = new QFrame; retrain_->setObjectName("settingsCard");
+    auto* retrainRows = new QVBoxLayout(retrain_); retrainRows->setContentsMargins(16, 12, 16, 12);
+    retrainText_ = label({}); retrainText_->setObjectName("retrainNotice");
+    retrainRows->addWidget(retrainText_);
+    auto* retrainActions = new QHBoxLayout;
+    retrainStart_ = button(QStringLiteral("用新的基礎模型重新訓練"), "retrain", true);
+    resetModel_ = button(QStringLiteral("改回預設模型"), "resetModel");
+    retrainActions->addWidget(retrainStart_); retrainActions->addWidget(resetModel_); retrainActions->addStretch();
+    retrainRows->addLayout(retrainActions);
+    retrain_->hide();
+    layout->addWidget(retrain_);
+    connect(retrainStart_, &QPushButton::clicked, this, &Manager::startRetraining);
+    connect(resetModel_, &QPushButton::clicked, this, [this] { act("/api/use-model", {{"id", "base"}}); });
     layout->addWidget(label(QStringLiteral("準備環境"), "section"));
     auto* resources = new QFrame; resources->setObjectName("settingsCard");
     auto* resourceRows = new QVBoxLayout(resources); resourceRows->setContentsMargins(0, 0, 0, 0); resourceRows->setSpacing(0);
@@ -591,7 +615,7 @@ QWidget* Manager::trainingPage() {
         {"learning-rate", QStringLiteral("學習率"), "1e-8"}, {"weight-decay", QStringLiteral("權重衰減"), "0"},
         {"warmup-steps", QStringLiteral("暖身步數"), "0"}, {"max-grad-norm", QStringLiteral("梯度上限"), "1"},
         {"save-every", QStringLiteral("儲存間隔"), "0"}, {"seed", QStringLiteral("隨機種子"), "42"},
-        {"max-seq-length", QStringLiteral("序列長度"), "384"}, {"target-modules", QStringLiteral("目標層"), "q_proj,v_proj"},
+        {"max-seq-length", QStringLiteral("序列長度"), "512"}, {"target-modules", QStringLiteral("目標層"), "q_proj,v_proj"},
         {"device", QStringLiteral("裝置 (auto/cpu/cuda/mps)"), "auto"},
         {"dtype", QStringLiteral("精度 (float32/bfloat16)"), "float32"}, {"shuffle", QStringLiteral("打亂資料 (1/0)"), "1"}};
     for (const auto& field : fields) {
@@ -688,7 +712,14 @@ QWidget* Manager::historyPage() {
         history_->selectRun(id == "0" ? "base" : id);
     });
     connect(history_, &HistoryGraph::runSelected, this, [this, useBase, apply](const QString& id) {
-        useBase->setEnabled(!id.isEmpty() && !actionPending_); apply->setEnabled(!id.isEmpty() && !running_ && !actionPending_);
+        const bool usable = id.isEmpty() || id == "base" || historyRuns_.value(id).value("compatible").toBool(true);
+        useBase->setEnabled(!id.isEmpty() && usable && !actionPending_);
+        apply->setEnabled(!id.isEmpty() && usable && !running_ && !actionPending_);
+        if (!usable) {
+            historyDetail_->setText(QStringLiteral("這是用舊版基礎模型訓練的結果，目前的輸入法無法載入，也不能接續訓練。\n"
+                                                   "它用過的資料可以在訓練頁用新的基礎模型重新訓練。"));
+            historyDetail_->setToolTip({}); return;
+        }
         if (id.isEmpty()) { historyDetail_->clear(); historyDetail_->setToolTip({}); return; }
         if (id == "base" || id.startsWith("base:")) {
             // Keep the details slot stable while removing text already on the
@@ -840,6 +871,7 @@ void Manager::renderProtection(const QJsonObject& protection) {
     password_->setVisible(!unlocked); confirmation_->setVisible(!configured); setup_->setVisible(!configured);
     unlock_->setVisible(configured && !unlocked); lock_->setVisible(unlocked);
     recording_->setVisible(configured); forget_->setVisible(configured);
+    exportTraining_->setVisible(configured);
     recording_->setText(protection.value("enabled").toBool() ? QStringLiteral("暫停收集") : QStringLiteral("恢復收集"));
     trainPassword_->setVisible(configured);
     trainPasswordLabel_->setVisible(configured);
@@ -899,7 +931,32 @@ void Manager::renderState(const QJsonObject& state) {
 #ifdef Q_OS_LINUX
     updateBusy = updates_ && updates_->busy();
 #endif
-    model_->setText(state.value("model_ready").toBool() ? QStringLiteral("已就緒（%1）").arg(state.value("revision").toString().left(12)) : QStringLiteral("尚未下載；訓練需要未量化的 checkpoint"));
+    model_->setText(state.value("model_ready").toBool() ? QStringLiteral("已就緒（%1）").arg(state.value("revision").toString().left(12)) :
+        state.value("model_legacy").toBool() ? QStringLiteral("目前下載的是舊版基礎模型，請下載新版") :
+        QStringLiteral("尚未下載；訓練需要未量化的 checkpoint"));
+    {
+        const auto retrain = state.value("retrain").toObject();
+        const bool oldModel = !state.value("active_model_compatible").toBool(true);
+        QStringList lines;
+        if (!retrain.isEmpty()) {
+            const int records = retrain.value("records").toInt();
+            lines << (retrain.value("reason").toString() == "legacy"
+                ? QStringLiteral("基礎模型已換成新版。舊版訓練出的個人化模型無法再使用，需要用新的基礎模型重新訓練。")
+                : QStringLiteral("基礎模型已更新。現有的個人化模型是用先前的基礎模型訓練的，建議用新的基礎模型重新訓練。"));
+            lines << QStringLiteral("目前有 %1 筆資料可以重新訓練，其中 %2 筆曾手動選字。")
+                         .arg(records).arg(retrain.value("manual").toInt());
+        }
+        if (!retrain.isEmpty() && state.value("training_suspended").isString())
+            lines << QStringLiteral("模型微調因 v2 版本更新暫時停用；資料會保留，恢復後即可重新訓練。");
+        if (oldModel) lines << QStringLiteral("目前套用的個人化模型是舊版訓練的，輸入法已改用預設模型。");
+        retrainText_->setText(lines.join('\n'));
+        retrain_->setVisible(!lines.isEmpty());
+        retrainStart_->setVisible(!retrain.isEmpty() && retrain.value("records").toInt() > 0 &&
+                                  !state.value("training_suspended").isString());
+        retrainStart_->setEnabled(!running_ && !actionPending_);
+        resetModel_->setVisible(oldModel);
+        resetModel_->setEnabled(!running_ && !actionPending_);
+    }
     trainer_->setText(state.value("trainer_ready").toBool() ? QStringLiteral("已就緒（%1）").arg(state.value("trainer_version").toString()) : QStringLiteral("尚未安裝，或版本與目前輸入法不符"));
     if (state.value("model_update_available").isBool()) model_->setText(model_->text() + (state.value("model_update_available").toBool() ? QStringLiteral("，有更新") : QStringLiteral("，已是固定版本")));
     if (state.value("trainer_update_available").isBool()) trainer_->setText(trainer_->text() + (state.value("trainer_update_available").toBool() ? QStringLiteral("，有更新") : QStringLiteral("，已是固定版本")));
@@ -943,13 +1000,20 @@ void Manager::renderState(const QJsonObject& state) {
         } else scroll->setValue(position);
     }
     cancel_->setEnabled(running_ && !actionPending_); cancel_->setVisible(running_);
-    start_->setEnabled(!running_ && !actionPending_ && !updateBusy && state.value("trainer_ready").toBool() && state.value("model_ready").toBool());
-    startHint_->setText(running_ ? QString() : updateBusy ? QStringLiteral("請等軟體更新完成。") :
+    const auto suspended = state.value("training_suspended").toString();
+    start_->setEnabled(suspended.isEmpty() && !running_ && !actionPending_ && !updateBusy &&
+                       state.value("trainer_ready").toBool() && state.value("model_ready").toBool());
+    start_->setToolTip(suspended);
+    startHint_->setText(running_ ? QString() : !suspended.isEmpty() ? suspended : updateBusy ? QStringLiteral("請等軟體更新完成。") :
         !state.value("model_ready").toBool() ? QStringLiteral("請先下載基礎模型。") :
         !state.value("trainer_ready").toBool() ? QStringLiteral("請先安裝 LoRA 訓練器。") : QString());
     if (!trainError_.isEmpty()) startHint_->setText(trainError_);
     for (auto* widget : jobButtons_) widget->setEnabled(!running_ && !actionPending_ && !updateBusy);
-    findChild<QPushButton*>("applyModel")->setEnabled(!running_ && !actionPending_ && !history_->selectedId().isEmpty());
+    {
+        const auto selected = history_->selectedId();
+        const bool usable = selected == "base" || historyRuns_.value(selected).value("compatible").toBool(true);
+        findChild<QPushButton*>("applyModel")->setEnabled(!running_ && !actionPending_ && !selected.isEmpty() && usable);
+    }
     updateRecordActions();
     if (oldJob.value("state") != job.value("state") && !running_ && job.value("state") != "idle") notice(job_->text(), job.value("state") == "failed");
     else if (message_->text() == QStringLiteral("正在連接…")) notice({});
@@ -980,6 +1044,7 @@ void Manager::renderHistory(const QJsonObject& history) {
         const auto id = model.value("id").toString("base:" + fingerprint);
         auto title = QStringLiteral("Base model %1").arg(fingerprint.left(8));
         if (model.value("current").toBool()) title += QStringLiteral("（目前下載）");
+        if (!model.value("compatible").toBool(true)) title += QStringLiteral("（舊版，無法使用）");
         base_->addItem(title, id); base_->setItemData(base_->count() - 1, model, Qt::UserRole + 1);
         historyRuns_.insert(id, model);
     }
@@ -987,10 +1052,21 @@ void Manager::renderHistory(const QJsonObject& history) {
     const auto runs = history.value("runs").toArray();
     for (const auto value : runs) {
         const auto run = value.toObject(); const auto id = text(run.value("id"));
-        const auto title = QStringLiteral("訓練 #%1（%2）").arg(id, timeLabel(run.value("completed_at").toString()));
+        auto title = QStringLiteral("訓練 #%1（%2）").arg(id, timeLabel(run.value("completed_at").toString()));
+        if (!run.value("compatible").toBool(true)) title += QStringLiteral("（舊版，無法接續）");
         base_->addItem(title, id); base_->setItemData(base_->count() - 1, run, Qt::UserRole + 1);
         historyRuns_.insert(id, run);
     }
+    // Old generations stay listed for the record but cannot be chosen.
+    if (auto* items = qobject_cast<QStandardItemModel*>(base_->model())) {
+        for (int row = 0; row < base_->count(); ++row) {
+            const auto entry = base_->itemData(row, Qt::UserRole + 1).toJsonObject();
+            if (!entry.value("compatible").toBool(true)) items->item(row)->setEnabled(false);
+        }
+    }
+    const auto usable = [this](int row) {
+        return row >= 0 && base_->itemData(row, Qt::UserRole + 1).toJsonObject().value("compatible").toBool(true);
+    };
     history_->setRuns(runs, bases, active);
     int index = base_->findData(oldBase);
     if (first) {
@@ -1006,8 +1082,16 @@ void Manager::renderHistory(const QJsonObject& history) {
                 }
         }
         if (index < 0 && !runs.isEmpty()) index = base_->findData(text(runs.first().toObject().value("id")));
+        if (!usable(index)) index = -1;
     }
     if (first && index < 0 && !bases.isEmpty()) {
+        for (int candidate = 0; candidate < base_->count(); ++candidate)
+            if (base_->itemData(candidate, Qt::UserRole + 1).toJsonObject().value("current").toBool()) {
+                index = candidate; break;
+            }
+    }
+    if (!usable(index)) {
+        // Never leave an old generation selected: fall back to the current base.
         for (int candidate = 0; candidate < base_->count(); ++candidate)
             if (base_->itemData(candidate, Qt::UserRole + 1).toJsonObject().value("current").toBool()) {
                 index = candidate; break;
@@ -1052,6 +1136,37 @@ void Manager::train() {
             trainPassword_->clear(); act("/api/train", body);
         }
     });
+}
+
+void Manager::exportTrainingData() {
+    const auto suggested = QDir::home().filePath(
+        QStringLiteral("llavon-ime-training-%1.json").arg(QDate::currentDate().toString("yyyyMMdd")));
+    const auto path = QFileDialog::getSaveFileName(this, QStringLiteral("匯出訓練資料"), suggested,
+        QStringLiteral("JSON (*.json)"));
+    if (path.isEmpty()) return;
+    bool accepted = false;
+    const auto password = QInputDialog::getText(this, QStringLiteral("匯出訓練資料"),
+        QStringLiteral("輸入資料密碼。匯出的 JSON 是未加密明文，請妥善保管。"), QLineEdit::Password, {}, &accepted);
+    if (!accepted || password.isEmpty()) return;
+    act("/api/export-training-data", {{"path", path}, {"password", password}}, [this](const QJsonValue& value) {
+        notice(QStringLiteral("已匯出 %1 筆訓練資料。").arg(value.toObject().value("records").toInt()));
+    });
+}
+
+// Retraining after a base change starts from the current base model with all
+// records it has not seen; an earlier generation cannot be continued.
+void Manager::startRetraining() {
+    for (int candidate = 0; candidate < base_->count(); ++candidate) {
+        if (base_->itemData(candidate, Qt::UserRole + 1).toJsonObject().value("current").toBool()) {
+            base_->setCurrentIndex(candidate);
+            break;
+        }
+    }
+    const auto retrain = state_.value("retrain").toObject();
+    if (retrain.value("manual").toInt() == 0) manualTrain_->setChecked(false);
+    showPage("training");
+    trainPassword_->setFocus(Qt::OtherFocusReason);
+    notice(QStringLiteral("已選擇新的基礎模型。輸入資料密碼後按「開始訓練」。"));
 }
 
 void Manager::closeEvent(QCloseEvent* event) {

@@ -2,7 +2,7 @@
 
 _pkgname=llavon-ime-fcitx5
 _srcname=ime-unix
-_model_file=llavon-ime-llama-250m-Q4_K_M.gguf
+_model_file=llavon-ime-v2-250m-Q4_K_M.gguf
 pkgname=${_pkgname}-git
 pkgver=0.1.0.r3.g78fdc91
 pkgrel=1
@@ -23,7 +23,7 @@ provides=("${_pkgname}")
 conflicts=("${_pkgname}" "${_pkgname}-preview-git" "${_pkgname}-preview-git-debug")
 source=(
     "${_srcname}::git+https://github.com/llavon-ime/ime-unix.git#branch=main"
-    "${_model_file}::https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF/resolve/main/${_model_file}"
+    "${_model_file}::https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF/resolve/main/${_model_file}"
 )
 sha256sums=('SKIP' 'SKIP')
 

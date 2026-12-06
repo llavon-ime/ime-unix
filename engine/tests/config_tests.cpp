@@ -270,7 +270,10 @@ int run_config_tests() {
     bool ok = test_config_schema();
     ok = ok && test_config_presets();
     auto cfg = llavon::ime::default_config();
-    ok = ok && cfg.context_length == 512;
+    // Like Windows, the context length is the model's, not a setting.
+    ok = ok && std::ranges::none_of(llavon::ime::config_fields(), [](const auto& field) {
+        return field.key == "context_length" || field.ini_key == "ContextLength";
+    });
     const auto expected_threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2));
     ok = ok && cfg.thread_count == expected_threads;
     ok = ok && cfg.gpu_layers == 0;
@@ -299,7 +302,7 @@ int run_config_tests() {
 
     auto json = llavon::ime::to_json(cfg);
     auto roundtrip = llavon::ime::config_from_json(json);
-    ok = ok && roundtrip.context_length == cfg.context_length;
+    ok = ok && !json.contains("context_length");
     ok = ok && roundtrip.thread_count == cfg.thread_count;
     ok = ok && roundtrip.gpu_layers == cfg.gpu_layers;
     ok = ok && roundtrip.idle_timeout_seconds == cfg.idle_timeout_seconds;
@@ -385,7 +388,6 @@ int run_config_tests() {
     const auto loaded = llavon::ime::load_config();
     ok = ok && loaded.smart_model_preview;
     ok = ok && loaded.model_path == "/tmp/model.gguf";
-    ok = ok && loaded.context_length == 1024;
     ok = ok && loaded.thread_count == 2;
     ok = ok && loaded.gpu_layers == 3;
     ok = ok && loaded.idle_timeout_seconds == 4;
@@ -515,7 +517,7 @@ int run_config_tests() {
     try {
         const auto malformed = llavon::ime::load_config();
         malformed_uses_default = malformed.model_path == llavon::ime::default_config().model_path &&
-                                 malformed.context_length == llavon::ime::default_config().context_length;
+                                 malformed.thread_count == llavon::ime::default_config().thread_count;
     } catch (...) {
         malformed_uses_default = false;
     }

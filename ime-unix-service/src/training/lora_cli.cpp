@@ -1,4 +1,5 @@
 #include "commit_store.hpp"
+#include "training_export.hpp"
 #include "base_model_fingerprint.hpp"
 #include "libtorch_cache.hpp"
 #include "lora_presets.hpp"
@@ -41,6 +42,11 @@ namespace fs = std::filesystem;
 namespace {
 
 using Options = std::map<std::string, std::string>;
+
+// Tokens per training sequence. The checkpoint was trained at 4096; 512 keeps
+// a CPU run affordable while still carrying a few hundred characters of context.
+constexpr int kDefaultMaxSequenceLength = 512;
+constexpr int kMaximumSequenceLength = 4096;
 
 Options parse(int argc, char** argv) {
     Options options;
@@ -348,16 +354,15 @@ void check_model(const fs::path& output) {
     const auto metadata = output / "metadata.partial";
     try {
         run_tool("curl", {"--fail", "--location", "--retry", "3", "--output", metadata.string(),
-                          "https://huggingface.co/api/models/tony65535/llavon-ime-llama-250m/revision/main"});
+                          "https://huggingface.co/api/models/" + std::string(ime::unix_service::kBaseModelRepository) +
+                              "/revision/main"});
         const auto remote = nlohmann::json::parse(std::ifstream(metadata)).at("sha").get<std::string>();
         if (remote.size() != 40 || remote.find_first_not_of("0123456789abcdef") != std::string::npos)
             throw std::runtime_error("invalid Hugging Face model revision");
         std::string local;
         std::ifstream current(output / "current.revision");
         current >> local;
-        const bool complete = local.size() == 40 && fs::is_regular_file(output / local / "config.json") &&
-            fs::is_regular_file(output / local / "ime_vocab.json") &&
-            fs::is_regular_file(output / local / "model.safetensors");
+        const bool complete = local.size() == 40 && ime::unix_service::is_current_base_model(output / local);
         std::cout << "revision=" << remote << " installed=" << (complete ? local : "none")
                   << " update-available=" << (!complete || local != remote ? "true" : "false") << '\n';
     } catch (...) { fs::remove(metadata); throw; }
@@ -587,7 +592,7 @@ void install_trainer(const fs::path& output) {
 void fetch_model(const fs::path& output) {
     const fs::path metadata = output / "metadata.partial";
     fs::create_directories(output);
-    const std::string repository = "tony65535/llavon-ime-llama-250m";
+    const std::string repository(ime::unix_service::kBaseModelRepository);
     try {
         run_tool("curl", {"--fail", "--location", "--retry", "3", "--output", metadata.string(),
                           "https://huggingface.co/api/models/" + repository + "/revision/main?blobs=true"});
@@ -599,13 +604,14 @@ void fetch_model(const fs::path& output) {
         const auto destination = output / revision;
         fs::create_directories(destination);
         const auto& siblings = manifest.at("siblings");
-        for (const auto name : {"config.json", "ime_vocab.json", "model.safetensors"}) {
+        for (const auto name_view : ime::unix_service::kBaseModelFiles) {
+            const std::string name(name_view);
             const auto found = std::find_if(siblings.begin(), siblings.end(),
                 [&](const nlohmann::json& sibling) { return sibling.value("rfilename", "") == name; });
             if (found == siblings.end()) throw std::runtime_error("missing checkpoint asset");
             const auto size = found->at("size").get<std::uint64_t>();
             const auto file = destination / name;
-            const bool weights = std::string_view(name) == "model.safetensors";
+            const bool weights = name == "model.safetensors";
             const std::string expected_hash = weights ? found->at("lfs").at("sha256").get<std::string>() : "";
             if (fs::is_regular_file(file) && fs::file_size(file) == size &&
                 (!weights || sha256_matches(file, expected_hash))) continue;
@@ -766,7 +772,7 @@ struct TrainingParameters {
     int save_every = 0;
     int seed = 42;
     int shuffle = 1;
-    int max_length = 384;
+    int max_length = kDefaultMaxSequenceLength;
     std::string device = "auto";
     std::string dtype = "float32";
     std::string modules = "q_proj,v_proj";
@@ -801,7 +807,8 @@ TrainingParameters resolve_parameters(const Options& options, ime::unix_service:
     parameters.modules = optional(options, "--target-modules", "q_proj,v_proj");
     if (parameters.modules.empty() || parameters.modules.find_first_not_of("abcdefghijklmnopqrstuvwxyz_,") != std::string::npos)
         throw std::invalid_argument("invalid --target-modules");
-    parameters.max_length = integer_option(options, "--max-seq-length", 384, 2, 384);
+    parameters.max_length = integer_option(options, "--max-seq-length", kDefaultMaxSequenceLength, 2,
+                                           kMaximumSequenceLength);
     parameters.rank = integer_option(options, "--rank", 8, 1, INT_MAX);
     parameters.alpha = real_option(options, "--alpha", 16, std::numeric_limits<double>::denorm_min(),
                                    std::numeric_limits<double>::max());
@@ -882,19 +889,52 @@ fs::path verified_trainer(const fs::path& db_path) {
     return trainer;
 }
 
+// The GGUF token list of the published models: syllables as <SYL:…>, merges
+// whose text is not valid UTF-8 or repeats an earlier token as <MERGE:hex>.
+// The core feeds token IDs directly; the names only keep the file faithful.
+void write_gguf_vocabulary(const fs::path& tokenizer, const fs::path& output) {
+    const auto table = nlohmann::json::parse(std::ifstream(tokenizer));
+    nlohmann::json names = nlohmann::json::array();
+    nlohmann::json types = nlohmann::json::array();
+    std::unordered_set<std::string> seen;
+    for (const auto& token : table.at("tokens")) {
+        const auto kind = token.at("kind").get<std::string>();
+        const auto text = token.at("text").get<std::string>();
+        std::string name = text;
+        if (kind == "syllable") name = "<SYL:" + text + ">";
+        else if (kind == "merge" && (text.find("\xEF\xBF\xBD") != std::string::npos || seen.contains(text)))
+            name = "<MERGE:" + token.at("hex").get<std::string>() + ">";
+        if (!seen.insert(name).second) throw std::runtime_error("checkpoint vocabulary has duplicate tokens");
+        int type = 1;
+        if (kind == "special") type = token.at("id").get<int>() < 4 ? 3 : 4;
+        else if (kind == "reserved") type = 4;
+        else if (kind == "byte") type = 6;
+        names.push_back(std::move(name));
+        types.push_back(type);
+    }
+    std::ofstream file(output, std::ios::trunc);
+    file << nlohmann::json{{"tokens", names}, {"token_types", types}, {"add_bos_token", false}}.dump() << '\n';
+    if (!file) throw std::runtime_error("cannot write the GGUF vocabulary");
+}
+
 // Converts an adapter into the quantized GGUF the input method loads. The
 // intermediate f16 file is removed again; only the adapter is kept.
 void export_model(const fs::path& trainer, const fs::path& model_dir, const fs::path& adapter,
                   const fs::path& gguf) {
+    if (!ime::unix_service::is_current_base_model(model_dir))
+        throw std::runtime_error("the base checkpoint is from an older model generation");
     fs::create_directories(gguf.parent_path());
     auto f16 = gguf;
     f16.replace_filename("restored-personalized-f16.gguf");
     auto temporary = gguf;
     temporary += ".restoring";
+    auto vocabulary = gguf;
+    vocabulary.replace_filename("gguf-vocabulary.json");
     std::error_code ignored;
     fs::remove(temporary, ignored);
+    write_gguf_vocabulary(model_dir / "tokenizer-v7.json", vocabulary);
     std::vector<std::string> arguments{"export-gguf", "--model-config", (model_dir / "config.json").string(),
-        "--model", model_dir.string(), "--vocab-file", (model_dir / "ime_vocab.json").string()};
+        "--model", model_dir.string(), "--vocab-file", vocabulary.string()};
     if (!adapter.empty()) arguments.insert(arguments.end(), {"--adapter", adapter.string()});
     arguments.insert(arguments.end(), {"--outfile", f16.string(), "--outtype", "f16",
         "--quantize", "Q4_K_M", "--quantized-outfile", temporary.string(), "--force"});
@@ -904,9 +944,11 @@ void export_model(const fs::path& trainer, const fs::path& model_dir, const fs::
             throw std::runtime_error("trainer did not produce a GGUF model");
         fs::rename(temporary, gguf);
         fs::remove(f16, ignored);
+        fs::remove(vocabulary, ignored);
     } catch (...) {
         fs::remove(temporary, ignored);
         fs::remove(f16, ignored);
+        fs::remove(vocabulary, ignored);
         throw;
     }
 }
@@ -937,7 +979,7 @@ void export_run_model(Database& db, std::int64_t run_id, const fs::path& model_d
         throw std::runtime_error("run adapter is missing");
     const fs::path training_model_dir = model_dir.parent_path() / revision;
     if (!fs::is_regular_file(training_model_dir / "config.json") ||
-        !fs::is_regular_file(training_model_dir / "ime_vocab.json") ||
+        !fs::is_regular_file(training_model_dir / "tokenizer-v7.json") ||
         !fs::is_regular_file(training_model_dir / "model.safetensors"))
         throw std::runtime_error("run's base checkpoint is missing");
     if (!fingerprint.empty() && ime::unix_service::compute_base_model_fingerprint(training_model_dir) != fingerprint)
@@ -953,7 +995,8 @@ void export_run_model(Database& db, std::int64_t run_id, const fs::path& model_d
 // confirmation and marks the skipped records in the review list.
 void count_dataset(sqlite3* db, const Options& options, const fs::path& model_dir, const fs::path& tables,
                    const ime::unix_service::CommitCipher& cipher) {
-    const int max_length = integer_option(options, "--max-seq-length", 384, 2, 384);
+    const int max_length = integer_option(options, "--max-seq-length", kDefaultMaxSequenceLength, 2,
+                                          kMaximumSequenceLength);
     const bool manual_only = integer_option(options, "--only-manually-selected", 0, 0, 1) != 0;
     auto temporary = fs::temp_directory_path() /
         ("llavon-ime-count-" + std::to_string(::getpid()) + ".jsonl");
@@ -1014,7 +1057,7 @@ void train(Database& db, const Options& options, const fs::path& model_dir, cons
         revision = base.revision;
         training_model_dir = model_dir.parent_path() / revision;
         if (!fs::is_regular_file(training_model_dir / "config.json") ||
-            !fs::is_regular_file(training_model_dir / "ime_vocab.json") ||
+            !fs::is_regular_file(training_model_dir / "tokenizer-v7.json") ||
             !fs::is_regular_file(training_model_dir / "model.safetensors"))
             throw std::runtime_error("base run's base checkpoint is missing");
     }
@@ -1188,7 +1231,7 @@ void train(Database& db, const Options& options, const fs::path& model_dir, cons
 int main(int argc, char** argv) {
     try {
         ::umask(0077);  // Datasets and adapter outputs contain user typing.
-        if (argc < 2) throw std::invalid_argument("usage: llavon-ime-lora check-model|fetch-model|check-trainer|install-trainer|protection-status|configure-password|set-recording|reset-conversation-data|list|exclude|delete|dataset|count-dataset|train|export-model|export-base-model [--option value ...]");
+        if (argc < 2) throw std::invalid_argument("usage: llavon-ime-lora check-model|fetch-model|check-trainer|install-trainer|protection-status|configure-password|set-recording|reset-conversation-data|export-training-data|list|exclude|delete|dataset|count-dataset|train|export-model|export-base-model [--option value ...]");
         const auto options = parse(argc, argv);
         if (std::string_view(argv[1]) == "install-trainer") {
             install_trainer(fs::absolute(require(options, "--output-dir")));
@@ -1236,6 +1279,12 @@ int main(int argc, char** argv) {
             return EXIT_SUCCESS;
         }
         Database db(database);
+        if (action == "export-training-data") {
+            const auto count = ime::unix_service::export_training_data(db.get(), password_option(options),
+                                                                       fs::absolute(require(options, "--output")));
+            std::cout << "exported=" << count << '\n';
+            return EXIT_SUCCESS;
+        }
         if (action == "list") list(db.get(), options);
         else if (action == "exclude" || action == "delete") change_state(db, action, require(options, "--id"));
         else if (action == "export-model") {
@@ -1265,7 +1314,7 @@ int main(int argc, char** argv) {
             else {
                 const auto decryption = cipher.decryption();
                 const auto dataset = ime::unix_service::write_numeric_dataset(
-                    db.get(), tables, model_dir / "config.json", require(options, "--output"), 384, nullptr,
+                    db.get(), tables, model_dir / "config.json", require(options, "--output"), kDefaultMaxSequenceLength, nullptr,
                     &decryption, integer_option(options, "--only-manually-selected", 0, 0, 1) != 0,
                     integer64_option(options, "--base-run-id", 0, 0, std::numeric_limits<std::int64_t>::max()));
                 if (dataset.included_ids.empty()) throw std::runtime_error("no trainable pending Bopomofo records");

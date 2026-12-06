@@ -18,6 +18,17 @@
 
 namespace llavon::ime {
 
+// Readings that have a syllable token in the model vocabulary, in the
+// canonical form produced by canonical_model_reading(). Null means unknown.
+using ModelReadings = std::shared_ptr<const std::unordered_set<std::u16string>>;
+
+// Reads the syllable tokens of an ime-core tokenizer table. Returns null when
+// the table is missing or malformed, so the service validates readings instead.
+ModelReadings load_model_readings(const std::filesystem::path& tokenizer_table);
+
+// ime-core's spelling: no trailing first-tone space and a trailing neutral-tone mark.
+std::u16string canonical_model_reading(std::u16string_view reading);
+
 // A single displayed mixed-input path (or one explicit boundary candidate),
 // predicted asynchronously through the
 // existing service. Engine owns one coordinator per input context. All state
@@ -35,7 +46,7 @@ public:
     };
 
     PendingModelPreview(Client client, const FallbackEngine& fallback,
-                        ServiceTransport& transport, const std::filesystem::path& token_table);
+                        ServiceTransport& transport, ModelReadings readings);
     ~PendingModelPreview();
     PendingModelPreview(const PendingModelPreview&) = delete;
     PendingModelPreview& operator=(const PendingModelPreview&) = delete;
@@ -54,7 +65,6 @@ private:
         std::size_t buffer_revision = 0;
         std::size_t caret = 0;
         std::size_t preview = 0;
-        int context_length = 0;
         BopomofoKeyboardLayout layout = BopomofoKeyboardLayout::Standard;
         bool sensitive = false;
         bool candidate_only = false;
@@ -89,7 +99,7 @@ private:
     Client client_;
     const FallbackEngine& fallback_;
     ServiceTransport& transport_;
-    std::optional<std::unordered_set<std::u16string>> readings_;
+    ModelReadings readings_;
     protocol::SessionId session_id_{};
     std::uint64_t next_request_ = 0;
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);

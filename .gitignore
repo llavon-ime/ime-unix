@@ -43,7 +43,7 @@ __pycache__/
 
 # release models
 # !models/model.gguf
-# !models/llavon-ime-llama-250m-Q4_K_M.gguf
+# !models/llavon-ime-v2-250m-Q4_K_M.gguf
 reports/
 
 llama-*

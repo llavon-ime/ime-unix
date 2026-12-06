@@ -2,14 +2,18 @@
 
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <cstddef>
 #include <string>
 
 namespace llavon::ime {
 
+// Code units of prior text sent with a prediction. Not a setting: like the
+// Windows service, the model runs with its own training length (4096 for v2).
+inline constexpr std::size_t kPredictionContextLength = 4096;
+
 struct Config {
     std::string model_path;
     std::string inference_provider = "auto";
-    int context_length = 512;
     int thread_count = 1;
     int gpu_layers = 0;
     int idle_timeout_seconds = 1800;
@@ -47,6 +51,9 @@ struct Config {
     // Smart Chinese-English keeps reversible raw keys while the decoder ranks
     // English and 注音 interpretations for the current preview.
     bool smart_english = false;
+    // Like the Windows option 關閉 她 / 它 / 牠: put the best model candidate
+    // other than these three first; the rest keep the model's order.
+    bool prefer_non_pronoun_variants = false;
     // Internal test/probe control, not a persisted user setting. Production
     // smart English automatically refines complete readings without waiting
     // for punctuation; old JSON/INI preview toggles are ignored by the schema.
@@ -59,6 +66,8 @@ struct Config {
 
 Config default_config();
 Config load_config();
+// The model installed with the input method, or empty when it is absent.
+std::string installed_model_path();
 nlohmann::json to_json(const Config& cfg);
 Config config_from_json(const nlohmann::json& json);
 std::filesystem::path config_path();

@@ -13,6 +13,7 @@
 #include "config/config.hpp"
 #include "context/accessibility_context.hpp"
 #include "engine/fallback_engine.hpp"
+#include "engine/pending_model_preview.hpp"
 #include "engine/service_transport.hpp"
 #include "host/host.hpp"
 #include "host/render_state.hpp"
@@ -157,6 +158,8 @@ private:
     std::optional<std::u16string> strip_accessibility_preedit(const InputSession& session,
                                                               const std::u16string& sample) const;
     void apply_context_sources();
+    std::filesystem::path tables_dir() const;
+    const ModelReadings& model_readings();
 
     EngineOptions options_;
     Host& host_;
@@ -182,6 +185,10 @@ private:
     std::optional<RecentCommit> recent_commit_;
     std::unordered_map<ContextId, std::unique_ptr<InputSession>> sessions_;
     std::unordered_map<ContextId, std::unique_ptr<PendingModelPreview>> pending_models_;
+    // Syllable tokens of the installed model vocabulary, shared by every preview.
+    ModelReadings model_readings_;
+    std::filesystem::path model_readings_table_;
+    bool model_readings_loaded_ = false;
     // Host handles may be reused after detach. Prediction generation numbers
     // only distinguish edits within a lifetime, not a newly attached object.
     std::unordered_map<ContextId, std::shared_ptr<bool>> context_lifetimes_;

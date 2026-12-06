@@ -199,7 +199,7 @@ jobs:
           test -s /usr/share/fcitx5/addon/llavon-ime.conf
           test -s /usr/share/fcitx5/inputmethod/llavon-ime.conf
           test -s /usr/share/llavon-ime/tables/bopomofo_char.json
-          test -s /usr/share/llavon-ime/models/llavon-ime-llama-250m-Q4_K_M.gguf
+          test -s /usr/share/llavon-ime/models/llavon-ime-v2-250m-Q4_K_M.gguf
           test -s /usr/share/applications/llavon-ime-lora.desktop
           test -s "/usr/share/licenses/${PACKAGE_NAME}/llavon-ime/LICENSE"
           test -s "/usr/share/licenses/${PACKAGE_NAME}/llavon-ime-model/NOTICE"

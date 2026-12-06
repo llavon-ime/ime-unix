@@ -82,8 +82,6 @@ const std::vector<ConfigField>& config_fields() {
                      {{"auto", "自動", {"自動（MLX 失敗時改用 llama.cpp）"}},
                       {"mlx", "MLX", {}},
                       {"llama_cpp", "llama.cpp", {"llama.cpp"}}}),
-        integer_field("context_length", "ContextLength", "上下文長度", "模型與執行", &Config::context_length, 1,
-                      1048576),
         integer_field("thread_count", "ThreadCount", "執行緒數", "模型與執行", &Config::thread_count, 1, 1024),
         integer_field("gpu_layers", "GpuLayers", "顯示卡分層數", "模型與執行", &Config::gpu_layers, 0, 1024),
         integer_field("idle_timeout_seconds", "IdleTimeoutSeconds", "閒置逾時秒數", "模型與執行",
@@ -139,6 +137,8 @@ const std::vector<ConfigField>& config_fields() {
                      &Config::punctuation_style,
                      {{"chewing", "新酷音", {}}, {"apple", "蘋果注音", {"macos"}}}),
         boolean_field("smart_english", "SmartEnglish", "智慧型中英文", "輸入行為", &Config::smart_english),
+        boolean_field("prefer_non_pronoun_variants", "PreferNonPronounVariants", "關閉 她 / 它 / 牠", "輸入行為",
+                      &Config::prefer_non_pronoun_variants),
         // The memory probe helper is Linux-only (process_vm_readv), so the
         // option is only offered where it can actually work.
 #if defined(__linux__)

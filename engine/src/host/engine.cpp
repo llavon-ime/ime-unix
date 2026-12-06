@@ -142,9 +142,26 @@ Engine::Engine(EngineOptions options, Host& host)
         }
     });
     apply_context_sources();
+    transport_.set_pronoun_variant_preference(config_.prefer_non_pronoun_variants);
     // Hosts like the native macOS app have no explicit init hook; load the
     // phrase overrides here so every host sees the same settings file.
     (void)phrase_overrides_.load();
+    // The tokenizer table is large; read it once here instead of on a keystroke.
+    (void)model_readings();
+}
+
+std::filesystem::path Engine::tables_dir() const {
+    return options_.transport.tables_dir.empty() ? options_.table_path.parent_path() : options_.transport.tables_dir;
+}
+
+const ModelReadings& Engine::model_readings() {
+    const auto table = tables_dir() / "tokenizer-v2.json";
+    if (!model_readings_loaded_ || table != model_readings_table_) {
+        model_readings_ = load_model_readings(table);
+        model_readings_table_ = table;
+        model_readings_loaded_ = true;
+    }
+    return model_readings_;
 }
 
 Engine::~Engine() {
@@ -304,6 +321,7 @@ RenderState Engine::render_state(ContextId context) {
 void Engine::set_config(Config config, bool settle_sessions) {
     for (auto& [context, session] : sessions_) session->deferred_commit.reset();
     config_ = std::move(config);
+    transport_.set_pronoun_variant_preference(config_.prefer_non_pronoun_variants);
     pending_models_.clear();
     apply_context_sources();
     if (!settle_sessions) return;
@@ -497,10 +515,8 @@ void Engine::update_pending_model(ContextId context) {
         client.settled = [this, alive, context_alive, context] {
             if (!alive.expired() && !context_alive.expired()) finish_deferred_commit(context);
         };
-        const auto tables = options_.transport.tables_dir.empty() ? options_.table_path.parent_path() :
-                                                                  options_.transport.tables_dir;
         it = pending_models_.emplace(context, std::make_unique<PendingModelPreview>(
-            std::move(client), fallback_, transport_, tables / "tokens/bpmf.json")).first;
+            std::move(client), fallback_, transport_, model_readings())).first;
     }
     it->second->on_input();
 }
@@ -757,7 +773,7 @@ void Engine::resync_context(ContextId context, InputSession& session) {
     session.context_source = ContextSource::None;
     if (host_.is_sensitive(context)) return;
 
-    const std::size_t limit = config_.context_length > 0 ? static_cast<std::size_t>(config_.context_length) : 0;
+    const std::size_t limit = kPredictionContextLength;
     read_field_context(context, session, limit);
     inject_sent_history(context, session, limit);
 }
@@ -891,16 +907,15 @@ protocol::PredictRequest Engine::build_predict_request(ContextId context, const 
     if (host_.is_sensitive(context)) return request;
 
     const std::size_t reserved_tokens = 2 + request.padding.size() * 2;
-    const std::size_t context_limit = config_.context_length > static_cast<int>(reserved_tokens)
-                                          ? static_cast<std::size_t>(config_.context_length) - reserved_tokens
-                                          : 0;
+    const std::size_t context_limit =
+        kPredictionContextLength > reserved_tokens ? kPredictionContextLength - reserved_tokens : 0;
     request.context = utf16_tail(session.context_text, context_limit);
     log_context("model", request.context);
     return request;
 }
 
 void Engine::apply_context_sources() {
-    const std::size_t limit = static_cast<std::size_t>(std::max(1, config_.context_length));
+    const std::size_t limit = kPredictionContextLength;
     if (!options_.enable_accessibility) {
         if (accessibility_context_) {
             accessibility_context_->stop();

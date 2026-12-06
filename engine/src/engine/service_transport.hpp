@@ -22,9 +22,13 @@ struct ServiceTransportOptions {
     std::filesystem::path socket_path;
     std::filesystem::path service_path;
     std::filesystem::path model_path;
+    // Loaded instead of model_path when that file is missing or was built for
+    // another vocabulary, e.g. a personalized model of an older base model.
+    std::filesystem::path fallback_model_path;
     std::filesystem::path tables_dir;
     std::string inference_provider = "auto";
-    std::uint32_t context_length = 512;
+    // 0: the service uses the model's training length (not a user setting).
+    std::uint32_t context_length = 0;
     std::uint32_t threads = 8;
     int gpu_layers = -2;
     std::size_t max_sessions = 8;
@@ -57,6 +61,8 @@ public:
     ServiceTransport& operator=(const ServiceTransport&) = delete;
 
     void open_session(Callback callback);
+    // Applied to predictions requested from now on; no service restart.
+    void set_pronoun_variant_preference(bool enabled) { prefer_non_pronoun_variants_.store(enabled); }
     void predict(const protocol::SessionId& session_id, std::uint64_t request_id, std::uint64_t buffer_revision,
                  std::u16string context, std::vector<protocol::PaddingEntry> padding, Callback callback);
     void close_session(const protocol::SessionId& session_id, Callback callback);
@@ -79,6 +85,7 @@ public:
     static std::filesystem::path default_service_path();
 
 private:
+    std::atomic<bool> prefer_non_pronoun_variants_{false};
     enum class RequestKind : std::uint8_t { Open, Predict, Close, Status, Shutdown, RecordCommit, DiscardCommit };
     struct Pending {
         RequestKind kind;

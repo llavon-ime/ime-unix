@@ -210,6 +210,8 @@ std::vector<std::filesystem::path> fcitx_config_paths() {
 
 }  // namespace
 
+std::string installed_model_path() { return installed_default_model_path(); }
+
 Config default_config() {
     Config cfg;
     cfg.model_path = installed_default_model_path();

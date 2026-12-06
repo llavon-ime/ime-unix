@@ -1,10 +1,14 @@
 #include "pipe/protocol.hpp"
 #include "session/session_manager.hpp"
 #include "training/commit_store.hpp"
+#include "training/training_export.hpp"
+#include "training/host_model_setting.hpp"
 #include "training/base_model_fingerprint.hpp"
 #include "training/lora_history_lca.hpp"
 #include "training/numeric_dataset.hpp"
 #include "training/sqlite.hpp"
+
+#include <ime-core/encoding_tables.hpp>
 
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
@@ -12,8 +16,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <utility>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <iostream>
@@ -87,7 +93,27 @@ bool core_runtime_test() {
     config.tables_dir = IME_UNIX_SERVICE_TEST_TABLE_DIR;
     ime::unix_service::CoreRuntime runtime(std::move(config));
     runtime.validate_configuration();
-    return !runtime.loaded();
+    if (runtime.loaded()) return false;
+    // A configured model that no longer exists (an older installed model, a
+    // removed personalized one) is acceptable while the installed model can
+    // stand in; without one the service still refuses to start.
+    const auto missing = std::filesystem::path(IME_UNIX_SERVICE_TEST_TABLE_DIR) / "no-such-model.gguf";
+    ime::unix_service::RuntimeConfig fallback;
+    fallback.model_path = missing;
+    fallback.fallback_model_path = std::filesystem::path(IME_UNIX_SERVICE_TEST_TABLE_DIR) / "bopomofo_char.json";
+    fallback.tables_dir = IME_UNIX_SERVICE_TEST_TABLE_DIR;
+    ime::unix_service::CoreRuntime with_fallback(std::move(fallback));
+    with_fallback.validate_configuration();
+    ime::unix_service::RuntimeConfig none;
+    none.model_path = missing;
+    none.fallback_model_path = missing;
+    none.tables_dir = IME_UNIX_SERVICE_TEST_TABLE_DIR;
+    ime::unix_service::CoreRuntime without_fallback(std::move(none));
+    try {
+        without_fallback.validate_configuration();
+        return false;
+    } catch (const std::runtime_error&) {}
+    return true;
 }
 
 bool vulkan_pipeline_cache_config_test() {
@@ -106,6 +132,9 @@ bool vulkan_pipeline_cache_config_test() {
         !resolve_vulkan_pipeline_cache_dir("", "").empty() ||
         !resolve_vulkan_pipeline_cache_dir("relative-cache", "relative-home").empty()) return false;
 
+    // Unset, the core uses the model's training length (as on Windows).
+    if (ime::unix_service::RuntimeConfig{}.context_length != 0 ||
+        ime::unix_service::RuntimeConfig{}.to_core_config().context_length != 0) return false;
     ime::unix_service::RuntimeConfig config;
     config.model_path = "/models/test.gguf";
     config.tables_dir = "/tables";
@@ -421,20 +450,15 @@ bool commit_test() {
                 find(trained_after_run, legacy_id) == nullptr)
                 throw std::runtime_error("training availability did not follow the selected lineage");
         }
+        // A checkpoint directory shaped like tony65535/llavon-ime-v2-250m: its
+        // tokenizer-v7.json is the installed tokenizer-v2.json.
         const auto config = directory / "config.json";
-        std::ofstream(config) << R"({"vocab_size":18546,"max_position_embeddings":384})";
-        nlohmann::json vocab = nlohmann::json::array();
-        for (int i = 0; i < 18546; ++i) vocab.push_back("");
-        for (const auto name : {"chars", "special_tokens", "bpmf"}) {
-            std::ifstream table(std::filesystem::path(IME_UNIX_SERVICE_TEST_TABLE_DIR) / "tokens" /
-                                (std::string(name) + ".json"));
-            const auto entries = nlohmann::json::parse(table);
-            for (auto it = entries.begin(); it != entries.end(); ++it) {
-                const auto id = it.value().get<int>();
-                if (id >= 0 && id < 18546) vocab[static_cast<std::size_t>(id)] = it.key();
-            }
-        }
-        std::ofstream(directory / "ime_vocab.json") << nlohmann::json{{"tokens", vocab}}.dump();
+        std::ofstream(config) << R"({"vocab_size":32768,"max_position_embeddings":20480})";
+        auto checkpoint_vocabulary = nlohmann::json::parse(
+            std::ifstream(std::filesystem::path(IME_UNIX_SERVICE_TEST_TABLE_DIR) / "tokenizer-v2.json"));
+        std::ofstream(directory / "tokenizer-v7.json") << checkpoint_vocabulary.dump();
+        const llavon::ime::core::EncodingTables encoding(IME_UNIX_SERVICE_TEST_TABLE_DIR);
+        constexpr std::int64_t bos = 1, eos = 2, separator_right = 5, composition_start = 11;
         const auto output = directory / "training.jsonl";
         CommitCipher cipher;
         cipher.unlock(db, password);
@@ -451,18 +475,64 @@ bool commit_test() {
         NumericDataset dataset;
         try { dataset = write_numeric_dataset(db, IME_UNIX_SERVICE_TEST_TABLE_DIR, config, output, 384, nullptr, &decryption); }
         catch (const std::exception& error) { throw std::runtime_error(std::string("dataset failed: ") + error.what()); }
-        if (dataset.included_ids.size() != 2 || dataset.skipped != 2 || dataset.pad_token_id != 0) good = false;
+        // Every pending record fits this vocabulary: 了 (ㄌㄜ) has a syllable
+        // token and the long context is shortened instead of dropped.
+        if (dataset.included_ids.size() != 4 || dataset.skipped != 0 || dataset.pad_token_id != 0) good = false;
         std::ifstream input(output);
         nlohmann::json row;
         input >> row;
-        if (row.at("tokens").size() != row.at("candidate_masks").size() ||
-            row.at("loss_weights").back() != 1 || row.at("candidate_masks").back().is_null()) good = false;
+        // 早安 + 你好 (ㄋㄧˇ ㄏㄠˇ) in the inference layout, then the answer and <EOS>.
+        {
+            const auto prompt = encoding.tokenize(u"早安", {{.chosen = false, .chosen_char = 0, .bopomofo = u"ㄋㄧˇ"},
+                                                            {.chosen = false, .chosen_char = 0, .bopomofo = u"ㄏㄠˇ"}});
+            auto expected = prompt;
+            expected.push_back(encoding.token_for_character(U'你'));
+            expected.push_back(encoding.token_for_character(U'好'));
+            expected.push_back(eos);
+            const auto tokens = row.at("tokens").get<std::vector<std::int64_t>>();
+            const auto weights = row.at("loss_weights").get<std::vector<int>>();
+            const auto& masks = row.at("candidate_masks");
+            std::vector<int> expected_weights(prompt.size(), 0);
+            expected_weights.insert(expected_weights.end(), {1, 1, 0});
+            if (tokens != expected || prompt.front() != bos || prompt.back() != separator_right ||
+                std::ranges::find(prompt, composition_start) == prompt.end() ||
+                row.at("labels") != row.at("tokens") || masks.size() != tokens.size() ||
+                weights != expected_weights)
+                good = false;
+            const auto& you_mask = masks.at(prompt.size());
+            const auto you = you_mask.is_array() ? you_mask.get<std::vector<std::int64_t>>() : std::vector<std::int64_t>{};
+            if (std::ranges::find(you, encoding.token_for_character(U'你')) == you.end() ||
+                std::ranges::find(you, encoding.token_for_character(U'擬')) == you.end() ||
+                !masks.back().is_null())
+                good = false;
+        }
         for (int copy = 0; copy < 2; ++copy) {
             nlohmann::json repeated;
             input >> repeated;
             if (repeated != row) good = false;
         }
-        // The overlong context is skipped, not truncated into a training row.
+        nlohmann::json new_reading_row;
+        input >> new_reading_row;
+        if (new_reading_row.at("loss_weights").get<std::vector<int>>().back() != 0 ||
+            std::ranges::count(new_reading_row.at("loss_weights").get<std::vector<int>>(), 1) != 1)
+            good = false;
+        // The overlong context keeps its newest part and fills the sequence.
+        nlohmann::json long_row;
+        input >> long_row;
+        {
+            const auto tokens = long_row.at("tokens").get<std::vector<std::int64_t>>();
+            const auto you = encoding.token_for_character(U'你');
+            const auto context = std::ranges::count(tokens.begin(), std::ranges::find(tokens, composition_start), you);
+            if (tokens.size() != 384 || tokens.front() != bos || context <= 0 || context >= 500 ||
+                long_row.at("loss_weights").size() != tokens.size())
+                good = false;
+        }
+        // It repeats the manually selected 你好 commit, so it has three copies too.
+        for (int copy = 0; copy < 2; ++copy) {
+            nlohmann::json repeated;
+            input >> repeated;
+            if (repeated != long_row) good = false;
+        }
         // The mixed row keeps literal positions as context: no mask and no loss
         // for them, a real mask and loss for the composed position.
         nlohmann::json mixed_row;
@@ -480,22 +550,37 @@ bool commit_test() {
             if (weight == 1 && !mixed_masks[i].is_null()) saw_trained_position = true;
         }
         if (!saw_trained_position) good = false;
+        // The literal "hi" follows the answer for 你 exactly as the composition encodes it.
+        {
+            const auto tokens = mixed_row.at("tokens").get<std::vector<std::int64_t>>();
+            auto literal = encoding.encode_literal(u"hi");
+            literal.push_back(eos);
+            if (tokens.size() < literal.size() ||
+                !std::equal(literal.begin(), literal.end(), tokens.end() - static_cast<std::ptrdiff_t>(literal.size())))
+                good = false;
+        }
+        std::string end;
+        if (input >> end) good = false;
         // Manual-only training excludes entire automatic commits, including a
         // mixed literal/composed sentence, while retaining all positions of
-        // the selected commit and its three training copies.
+        // the selected commits and their three training copies.
         const auto manual_dataset = write_numeric_dataset(db, IME_UNIX_SERVICE_TEST_TABLE_DIR,
             config, output, 384, nullptr, &decryption, true);
-        if (manual_dataset.included_ids.size() != 1 || manual_dataset.included_ids.front() !=
-                std::string("45") + std::string(30, '0')) good = false;
+        if (manual_dataset.included_ids != std::vector<std::string>{std::string("45") + std::string(30, '0'),
+                                                                   std::string("48") + std::string(30, '0')})
+            good = false;
         {
             std::ifstream manual_rows(output);
             std::string line;
             int copies = 0;
             while (std::getline(manual_rows, line)) ++copies;
-            if (copies != 3) good = false;
+            if (copies != 6) good = false;
         }
-        vocab[1427] = "wrong token";  // "你" is token 1427 in this checkpoint.
-        std::ofstream(directory / "ime_vocab.json") << nlohmann::json{{"tokens", vocab}}.dump();
+        // A checkpoint whose vocabulary differs from the installed tables is refused.
+        for (auto& token : checkpoint_vocabulary.at("tokens")) {
+            if (token.at("text") == "你") { token["text"] = "wrong token"; break; }
+        }
+        std::ofstream(directory / "tokenizer-v7.json", std::ios::trunc) << checkpoint_vocabulary.dump();
         bool mismatched = false;
         try { (void)write_numeric_dataset(db, IME_UNIX_SERVICE_TEST_TABLE_DIR, config, output, 384, nullptr, &decryption); }
         catch (const std::runtime_error&) { mismatched = true; }
@@ -509,6 +594,61 @@ bool commit_test() {
             catch (const std::runtime_error&) { sealed_refused = true; }
         }
         good = good && sealed_refused;
+        // The Windows-compatible export decrypts every stored record after
+        // checking the password; the plaintext file is private to the user.
+        {
+            const auto exported_path = directory / "export.json";
+            bool wrong_refused = false;
+            try { (void)export_training_data(db, "wrong password", exported_path); }
+            catch (const std::runtime_error&) { wrong_refused = true; }
+            const auto exported = export_training_data(db, password, exported_path);
+            struct stat status {};
+            if (!wrong_refused || exported != 5 || ::stat(exported_path.c_str(), &status) != 0 ||
+                (status.st_mode & 0777) != 0600)
+                good = false;
+            const auto document = nlohmann::ordered_json::parse(std::ifstream(exported_path));
+            const auto hex64 = [](const nlohmann::ordered_json& value) {
+                if (!value.is_string()) return false;
+                const auto text = value.get<std::string>();
+                return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
+            };
+            if (document.begin().key() != "format_version" || document.at("format_version") != 1 ||
+                !hex64(document.at("source_id")) || !hex64(document.at("export_id")) ||
+                document.at("records").size() != 5)
+                good = false;
+            const auto record = [&](const std::string& id) -> const nlohmann::ordered_json* {
+                for (const auto& entry : document.at("records"))
+                    if (entry.at("event_id") == id) return &entry;
+                return nullptr;
+            };
+            const auto* greeting = record(std::string("45") + std::string(30, '0'));
+            const auto* mixed = record(std::string("49") + std::string(30, '0'));
+            const auto* light = record(std::string("47") + std::string(30, '0'));
+            if (!greeting || !mixed || !light) good = false;
+            else {
+                const auto& content = greeting->at("content");
+                if (greeting->at("action") != "keep" || !hex64(greeting->at("version")) ||
+                    content.at("context") != "早安" || content.at("answer") != "你好" ||
+                    content.at("revice") != true || content.at("padding").size() != 2 ||
+                    content.at("padding")[0] != nlohmann::ordered_json{{"syllable", "ㄋㄧ"}, {"tone", 3}})
+                    good = false;
+                const auto& mixed_padding = mixed->at("content").at("padding");
+                if (mixed->at("content").at("revice") != false || mixed_padding.size() != 3 ||
+                    mixed_padding[1] != nlohmann::ordered_json{{"literal", "h"}} ||
+                    mixed_padding[2] != nlohmann::ordered_json{{"literal", "i"}})
+                    good = false;
+                // First tone keeps tone 1 rather than a trailing space.
+                if (light->at("content").at("padding")[0] != nlohmann::ordered_json{{"syllable", "ㄌㄜ"}, {"tone", 1}})
+                    good = false;
+            }
+            // Another export of the same store: same source and record
+            // versions, a new export identity.
+            (void)export_training_data(db, password, exported_path);
+            const auto again = nlohmann::ordered_json::parse(std::ifstream(exported_path));
+            if (again.at("source_id") != document.at("source_id") || again.at("export_id") == document.at("export_id") ||
+                again.at("records")[0].at("version") != document.at("records")[0].at("version"))
+                good = false;
+        }
         // Forgetting the password removes the conversation records and the
         // keys; the database stays usable.
         {
@@ -579,9 +719,16 @@ bool base_model_fingerprint_test() {
         for (int byte = 0; byte < 32; ++byte) model.put(static_cast<char>(byte));
         model.close();
         const auto fingerprint = compute_base_model_fingerprint(directory);
-        const bool good = fingerprint == "fda1ef14c385ce8ee72a964ee85c8eaedbc791be8a715465a1c3d03a5de90009" &&
+        bool good = fingerprint == "fda1ef14c385ce8ee72a964ee85c8eaedbc791be8a715465a1c3d03a5de90009" &&
             valid_base_model_fingerprint(fingerprint) && !valid_base_model_fingerprint(fingerprint.substr(1)) &&
-            !valid_base_model_fingerprint("FDA1EF14C385CE8EE72A964EE85C8EAEDBC791BE8A715465A1C3D03A5DE90009");
+            !valid_base_model_fingerprint("FDA1EF14C385CE8EE72A964EE85C8EAEDBC791BE8A715465A1C3D03A5DE90009") &&
+            !ime::unix_service::is_current_base_model(directory);
+        // The current checkpoint carries tokenizer-v7.json; its fingerprint
+        // hashes that file instead and can never equal a legacy one.
+        std::filesystem::rename(directory / "ime_vocab.json", directory / "tokenizer-v7.json");
+        const auto current = compute_base_model_fingerprint(directory);
+        good = good && ime::unix_service::is_current_base_model(directory) && valid_base_model_fingerprint(current) &&
+            current != fingerprint;
         std::filesystem::remove_all(directory);
         return good;
     } catch (...) {
@@ -606,13 +753,48 @@ bool sqlite_exception_test() {
     return sqlite3_step(query.get()) == SQLITE_ROW && sqlite3_column_int(query.get(), 0) == 42;
 }
 
+// The service forgets a model selection only while it still names the model
+// that failed for another vocabulary; the rest of the settings stay as they are.
+bool forget_model_selection_test() {
+#ifdef __APPLE__
+    return true;  // the JSON settings file is covered by the manager tests
+#else
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("llavon-model-setting-test-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(directory);
+    std::filesystem::create_directories(directory);
+    const auto config = directory / "llavon-ime.conf";
+    const char* previous = std::getenv("LLAVON_IME_CONFIG_PATH");
+    const std::string saved = previous ? previous : "";
+    ::setenv("LLAVON_IME_CONFIG_PATH", config.c_str(), 1);
+    bool good = true;
+    try {
+        std::ofstream(config) << "SmartEnglish=True\nModelPath=\"/old/personalized.gguf\"\nThreadCount=4\n";
+        good = good && ime::unix_service::configured_model_path() == "/old/personalized.gguf";
+        good = good && !ime::unix_service::forget_configured_model_path("/other/model.gguf");
+        good = good && ime::unix_service::configured_model_path() == "/old/personalized.gguf";
+        good = good && ime::unix_service::forget_configured_model_path("/old/personalized.gguf");
+        good = good && ime::unix_service::configured_model_path().empty();
+        std::string text;
+        { std::ifstream input(config); text.assign(std::istreambuf_iterator<char>(input), {}); }
+        good = good && text == "SmartEnglish=True\nThreadCount=4\n";
+        good = good && !ime::unix_service::forget_configured_model_path("/old/personalized.gguf");
+    } catch (...) { good = false; }
+    if (previous) ::setenv("LLAVON_IME_CONFIG_PATH", saved.c_str(), 1);
+    else ::unsetenv("LLAVON_IME_CONFIG_PATH");
+    std::filesystem::remove_all(directory);
+    return good;
+#endif
+}
+
 int main() {
     struct Case { const char* name; bool (*run)(); };
     const Case cases[] = {{"protocol", protocol_test}, {"core-adapter", core_adapter_test},
                           {"core-runtime", core_runtime_test}, {"vulkan-pipeline-cache-config", vulkan_pipeline_cache_config_test},
                           {"session", session_test}, {"commit", commit_test},
                           {"lora-lca", lora_lca_test}, {"base-model-fingerprint", base_model_fingerprint_test},
-                          {"sqlite-exception", sqlite_exception_test}};
+                          {"sqlite-exception", sqlite_exception_test},
+                          {"forget-model-selection", forget_model_selection_test}};
     bool good = true;
     for (const auto& item : cases) {
         if (item.run()) continue;

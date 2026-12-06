@@ -1,6 +1,7 @@
 #include "numeric_dataset.hpp"
 #include "sqlite.hpp"
 
+#include <ime-core/encoding_tables.hpp>
 #include <nlohmann/json.hpp>
 #include <utf8/cpp20.h>
 #include <sqlite3.h>
@@ -8,17 +9,27 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
-#include <map>
 #include <optional>
 #include <stdexcept>
-#include <unordered_map>
+#include <string_view>
 #include <unordered_set>
 
 namespace ime::unix_service {
 namespace {
 
 using json = nlohmann::json;
-using Tokens = std::unordered_map<std::string, int>;
+using llavon::ime::core::EncodingTables;
+using llavon::ime::core::PaddingEntry;
+
+// The inference tables and the training checkpoint share one vocabulary:
+// ime-core's tokenizer-v2.json is the checkpoint's tokenizer-v7.json under
+// another policy label. Training against any other table would silently
+// teach the wrong IDs, so every token must match.
+constexpr const char* kTablesTokenizer = "tokenizer-v2.json";
+constexpr const char* kCheckpointTokenizer = "tokenizer-v7.json";
+// Same cut as ime-core's context window and the model's training sampler.
+constexpr std::u32string_view kContextBoundaries = U"，。！？；：、,.!?;:\n";
+constexpr std::size_t kMaximumContextCharacters = 1024;
 
 json load(const std::filesystem::path& path) {
     std::ifstream input(path);
@@ -27,102 +38,51 @@ json load(const std::filesystem::path& path) {
 }
 
 struct Tables {
-    Tokens chars, latin, special, bopomofo;
-    std::unordered_map<std::string, std::vector<std::string>> candidates;
+    explicit Tables(const std::filesystem::path& directory) : encoding(directory) {}
+    EncodingTables encoding;
+    std::int64_t bos = -1, eos = -1, unknown = -1, pad = -1;
 };
 
-Tables load_tables(const std::filesystem::path& directory, int vocab_size,
-                   const std::filesystem::path& vocabulary_path) {
-    Tables tables{
-        load(directory / "tokens/chars.json").get<Tokens>(),
-        load(directory / "tokens/latin.json").get<Tokens>(),
-        load(directory / "tokens/special_tokens.json").get<Tokens>(),
-        load(directory / "tokens/bpmf.json").get<Tokens>(),
-        load(directory / "bopomofo_char.json").get<decltype(Tables::candidates)>(),
-    };
-    // The deployed HF checkpoint uses the table at ime-core 00e3042.
-    // Current inference tables (53e2776) add two out-of-vocabulary readings
-    // and nine candidate entries. Project just that known additive delta;
-    // never silently train against another table revision.
-    if (vocab_size != 18546) throw std::runtime_error("unsupported training checkpoint vocabulary");
-    const std::unordered_map<std::string, int> extra_tokens{{"<ㄋㄜ >", 18546}, {"<ㄌㄜ >", 18547}};
-    const bool modern = tables.bopomofo.contains("<ㄋㄜ >");
-    if (modern != tables.bopomofo.contains("<ㄌㄜ >")) throw std::runtime_error("incomplete training table revision");
-    for (const auto& [key, id] : tables.bopomofo) {
-        if (id >= vocab_size && (!extra_tokens.contains(key) || extra_tokens.at(key) != id))
-            throw std::runtime_error("unrecognized out-of-vocabulary Bopomofo token");
+std::int64_t special_token(const json& tokens, std::string_view text) {
+    for (const auto& token : tokens) {
+        if (token.value("kind", std::string{}) == "special" && token.value("text", std::string{}) == text)
+            return token.at("id").get<std::int64_t>();
     }
-    for (const auto& [key, id] : extra_tokens) tables.bopomofo.erase(key);
-    const std::vector<std::pair<std::string, std::string>> extra_candidates{
-        {"ㄅㄠ ", "鮑"}, {"ㄓㄥ ", "幀"}, {"ㄓㄜ ", "著"},
-        {"ㄍㄜˇ", "蛤"}, {"ㄕˊ", "匙"}, {"ㄌㄧˋ", "蜊"},
-    };
-    // The six additions must be confirmed against the current table before
-    // applying this projection. A different revision requires new validation.
-    for (const auto& [reading, character] : extra_candidates) {
-        const auto found = tables.candidates.find(reading);
-        if (modern) {
-            if (found == tables.candidates.end() || found->second.empty() || found->second.back() != character)
-                throw std::runtime_error("unexpected inference candidate table revision");
-            found->second.pop_back();
-        }
-    }
-    for (const auto& reading : {"ㄌㄜ ", "ㄉㄜ ", "ㄇㄜ "}) tables.candidates.erase(reading);
-    if (tables.bopomofo.size() != 1396 || tables.candidates.size() != 1366 ||
-        tables.chars.size() != 14141 || tables.latin.size() != 1744 || tables.special.size() != 9)
-        throw std::runtime_error("IME tables differ from the training checkpoint revision");
-    for (const auto* map : {&tables.chars, &tables.latin, &tables.special, &tables.bopomofo}) {
-        for (const auto& [key, id] : *map) {
-            (void)key;
-            if (id < 0 || id >= vocab_size) throw std::runtime_error("training token exceeds model vocabulary");
-        }
-    }
-    const auto vocabulary = load(vocabulary_path).at("tokens");
-    if (!vocabulary.is_array() || vocabulary.size() != static_cast<std::size_t>(vocab_size))
+    throw std::runtime_error("training vocabulary has no " + std::string(text));
+}
+
+}  // namespace
+
+void verify_checkpoint_vocabulary(const std::filesystem::path& tables_dir,
+                                  const std::filesystem::path& checkpoint_dir, int vocab_size) {
+    const auto tables = load(tables_dir / kTablesTokenizer).at("tokens");
+    const auto checkpoint = load(checkpoint_dir / kCheckpointTokenizer).at("tokens");
+    if (!tables.is_array() || !checkpoint.is_array() || tables.size() != checkpoint.size() ||
+        tables.size() != static_cast<std::size_t>(vocab_size))
         throw std::runtime_error("training vocabulary size differs from model configuration");
-    for (const auto* map : {&tables.chars, &tables.special, &tables.bopomofo}) {
-        for (const auto& [key, id] : *map) {
-            if (vocabulary[static_cast<std::size_t>(id)] != key)
-                throw std::runtime_error("IME token table differs from model vocabulary");
-        }
+    for (std::size_t index = 0; index < tables.size(); ++index) {
+        const auto& left = tables[index];
+        const auto& right = checkpoint[index];
+        if (left.at("id") != right.at("id") || left.at("text") != right.at("text") ||
+            left.at("kind") != right.at("kind") || left.value("hex", std::string{}) != right.value("hex", std::string{}))
+            throw std::runtime_error("IME token table differs from model vocabulary");
     }
+}
+
+namespace {
+
+Tables load_tables(const std::filesystem::path& directory, const std::filesystem::path& checkpoint_dir,
+                   int vocab_size) {
+    verify_checkpoint_vocabulary(directory, checkpoint_dir, vocab_size);
+    Tables tables(directory);
+    if (!tables.encoding.tokens_fit_vocabulary(vocab_size))
+        throw std::runtime_error("IME tables differ from the training checkpoint vocabulary");
+    const auto tokens = load(directory / kTablesTokenizer).at("tokens");
+    tables.bos = special_token(tokens, "<BOS>");
+    tables.eos = tables.encoding.eos_token_id();
+    tables.unknown = special_token(tokens, "<UNK>");
+    tables.pad = tables.encoding.pad_token_id();
     return tables;
-}
-
-std::string utf8_char(char32_t ch) { return utf8::utf32to8(std::u32string(1, ch)); }
-
-bool latin(char32_t ch) {
-    return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z') ||
-           (ch >= U'0' && ch <= U'9') || ch == U'-' || ch == U'_' || ch == U'+';
-}
-
-std::vector<int> tokenize_context(const std::string& text, const Tables& tables) {
-    const auto chars = utf8::utf8to32(text);
-    std::vector<int> tokens;
-    for (std::size_t i = 0; i < chars.size(); ++i) {
-        const auto ch = chars[i];
-        if (ch == U' ') { tokens.push_back(tables.special.at("<SP>")); continue; }
-        if (const auto found = tables.chars.find(utf8_char(ch)); found != tables.chars.end()) {
-            tokens.push_back(found->second); continue;
-        }
-        if (latin(ch)) {
-            std::string word;
-            while (i < chars.size() && latin(chars[i])) {
-                const auto letter = chars[i++];
-                word += static_cast<char>(letter >= U'A' && letter <= U'Z' ? letter + 32 : letter);
-            }
-            --i;
-            const auto found = tables.latin.find(word);
-            tokens.push_back(found == tables.latin.end() ? tables.special.at("<LATIN>") : found->second);
-        } else {
-            tokens.push_back(tables.special.at("<UNK>"));
-        }
-    }
-    const auto first = std::find_if(tokens.begin(), tokens.end(), [&](int token) {
-        return token != tables.special.at("<UNK>");
-    });
-    tokens.erase(tokens.begin(), first);
-    return tokens;
 }
 
 struct Row {
@@ -137,66 +97,131 @@ std::string column_text(sqlite3_stmt* statement, int column) {
     return value == nullptr ? std::string{} : std::string(reinterpret_cast<const char*>(value));
 }
 
+std::u16string to_utf16(std::u32string_view text) {
+    std::string encoded;
+    utf8::utf32to8(text.begin(), text.end(), std::back_inserter(encoded));
+    return utf8::utf8to16(encoded);
+}
+
+// The answer half of the sequence, built like ime-core's prediction engine:
+// one candidate-masked token per reading, the composition's own tokens for
+// literal positions (an atomic character, or a byte-level run of characters
+// that have none), then <EOS>.
+struct Answer {
+    std::vector<std::int64_t> tokens;
+    std::vector<int> weights;
+    json masks = json::array();
+};
+
+std::optional<Answer> encode_answer(const Row& row, const std::u32string& answer, const Tables& tables) {
+    Answer result;
+    const auto literal = [&](std::size_t index) { return row.entries[index].first.empty(); };
+    for (std::size_t index = 0; index < row.entries.size();) {
+        if (!literal(index)) {
+            std::vector<std::int64_t> allowed;
+            std::unordered_set<std::int64_t> seen;
+            for (const auto& [character, token] :
+                 tables.encoding.candidates_for_reading(utf8::utf8to16(row.entries[index].first))) {
+                (void)character;
+                if (seen.insert(token).second) allowed.push_back(token);
+            }
+            const auto target = tables.encoding.token_for_character(answer[index]);
+            // Inference never predicts a reading without candidates, nor an
+            // answer outside them; such a record cannot be taught.
+            if (target == tables.unknown || std::ranges::find(allowed, target) == allowed.end()) return std::nullopt;
+            result.tokens.push_back(target);
+            result.weights.push_back(1);
+            result.masks.push_back(allowed);
+            ++index;
+            continue;
+        }
+        std::vector<std::int64_t> forced;
+        if (const auto token = tables.encoding.token_for_character(answer[index]); token != tables.unknown) {
+            forced.push_back(token);
+            ++index;
+        } else {
+            std::u32string run;
+            do {
+                run.push_back(answer[index++]);
+            } while (index < row.entries.size() && literal(index) &&
+                     tables.encoding.token_for_character(answer[index]) == tables.unknown);
+            forced = tables.encoding.encode_literal(to_utf16(run));
+        }
+        // Literal positions are context only: no mask and no loss.
+        for (const auto token : forced) {
+            result.tokens.push_back(token);
+            result.weights.push_back(0);
+            result.masks.push_back(nullptr);
+        }
+    }
+    result.tokens.push_back(tables.eos);
+    result.weights.push_back(0);
+    result.masks.push_back(nullptr);
+    return result;
+}
+
+std::size_t context_start_after_boundary(std::u32string_view context, std::size_t cut) {
+    if (cut == 0) return 0;
+    // A boundary immediately before the cut also qualifies; a final
+    // punctuation mark cannot leave an empty context.
+    for (auto index = cut; index < context.size(); ++index) {
+        if (kContextBoundaries.find(context[index - 1]) != std::u32string_view::npos) return index;
+    }
+    return cut;
+}
+
 std::optional<json> build_row(const Row& row, const Tables& tables, int max_length) {
     const auto answer = utf8::utf8to32(row.answer);
     if (answer.empty() || answer.size() != row.entries.size()) return std::nullopt;
-    const auto required = 2 + 2 * row.entries.size();  // BOS, readings, SEP, answers
-    if (required > static_cast<std::size_t>(max_length)) return std::nullopt;
-    std::vector<int> tokens{tables.special.at("<BOS>")};
-    auto context = tokenize_context(row.context, tables);
-    // Windows skips the whole record rather than silently shortening its
-    // training context when it cannot fit the checkpoint's sequence length.
-    if (context.size() > static_cast<std::size_t>(max_length) - required) return std::nullopt;
-    tokens.insert(tokens.end(), context.begin(), context.end());
-    const auto literal_token = [&](char32_t character) {
-        const auto token = tables.chars.find(utf8_char(character));
-        return token == tables.chars.end() ? tables.special.at("<UNK>") : token->second;
-    };
-    for (std::size_t i = 0; i < row.entries.size(); ++i) {
-        const auto& reading = row.entries[i].first;
-        if (reading.empty()) {
-            // A literal position keeps its inference token as context.
-            tokens.push_back(literal_token(answer[i]));
-            continue;
-        }
-        const auto found = tables.bopomofo.find("<" + reading + ">");
-        if (found == tables.bopomofo.end()) return std::nullopt;
-        tokens.push_back(found->second);
+    std::vector<PaddingEntry> padding;
+    padding.reserve(row.entries.size());
+    for (std::size_t index = 0; index < row.entries.size(); ++index) {
+        const auto& reading = row.entries[index].first;
+        if (reading.empty()) padding.push_back({.chosen = true, .chosen_char = answer[index], .bopomofo = {}});
+        else padding.push_back({.chosen = false, .chosen_char = 0, .bopomofo = utf8::utf8to16(reading)});
     }
-    tokens.push_back(tables.special.at("<SEP>"));
-    json masks = json::array();
-    for (std::size_t i = 0; i < tokens.size(); ++i) masks.push_back(nullptr);
-    std::vector<int> weights(tokens.size(), 0);
-    for (std::size_t i = 0; i < row.entries.size(); ++i) {
-        const auto& reading = row.entries[i].first;
-        if (reading.empty()) {
-            // Literal positions are context only: no mask and no loss.
-            tokens.push_back(literal_token(answer[i]));
-            masks.push_back(nullptr);
-            weights.push_back(0);
-            continue;
-        }
-        const auto found = tables.candidates.find(reading);
-        if (found == tables.candidates.end()) return std::nullopt;
-        std::vector<int> allowed;
-        std::unordered_set<int> seen;
-        for (const auto& candidate : found->second) {
-            const auto characters = utf8::utf8to32(candidate);
-            if (characters.empty()) continue;
-            const auto token = tables.chars.find(utf8_char(characters.front()));
-            if (token != tables.chars.end() && seen.insert(token->second).second)
-                allowed.push_back(token->second);
-        }
-        const auto answer_token = tables.chars.find(utf8_char(answer[i]));
-        if (answer_token == tables.chars.end() ||
-            std::find(allowed.begin(), allowed.end(), answer_token->second) == allowed.end()) return std::nullopt;
-        tokens.push_back(answer_token->second);
-        masks.push_back(allowed);
-        weights.push_back(1);
-    }
+    auto encoded = encode_answer(row, answer, tables);
     // A row whose positions are all literal teaches nothing.
-    if (std::find(weights.begin(), weights.end(), 1) == weights.end()) return std::nullopt;
-    if (tokens.size() > static_cast<std::size_t>(max_length)) return std::nullopt;
+    if (!encoded || std::ranges::find(encoded->weights, 1) == encoded->weights.end()) return std::nullopt;
+
+    std::vector<std::int64_t> prompt;
+    try {
+        prompt = tables.encoding.tokenize(u"", padding);
+    } catch (const std::invalid_argument&) {
+        return std::nullopt;  // A reading without a syllable token.
+    }
+    const auto limit = static_cast<std::size_t>(max_length);
+    if (prompt.size() + encoded->tokens.size() > limit) return std::nullopt;
+
+    // Keep as much of the newest context as fits, cut where ime-core would cut.
+    auto context = utf8::utf8to32(row.context);
+    if (context.size() > kMaximumContextCharacters)
+        context.erase(0, context_start_after_boundary(context, context.size() - kMaximumContextCharacters));
+    const auto fits = [&](std::size_t start) {
+        return tables.encoding.tokenize(to_utf16(std::u32string_view(context).substr(start)), padding).size() +
+                   encoded->tokens.size() <= limit;
+    };
+    if (!fits(0)) {
+        std::size_t low = 1, high = context.size();  // fits(high): the empty context fits.
+        while (low < high) {
+            const auto middle = low + (high - low) / 2;
+            if (fits(middle)) high = middle;
+            else low = middle + 1;
+        }
+        auto start = context_start_after_boundary(context, high);
+        if (!fits(start)) start = high;
+        context.erase(0, start);
+    }
+    prompt = tables.encoding.tokenize(to_utf16(context), padding);
+
+    std::vector<std::int64_t> tokens = std::move(prompt);
+    json masks = json::array();
+    for (std::size_t index = 0; index < tokens.size(); ++index) masks.push_back(nullptr);
+    std::vector<int> weights(tokens.size(), 0);
+    tokens.insert(tokens.end(), encoded->tokens.begin(), encoded->tokens.end());
+    weights.insert(weights.end(), encoded->weights.begin(), encoded->weights.end());
+    for (auto& mask : encoded->masks) masks.push_back(std::move(mask));
+    if (tokens.size() > limit) return std::nullopt;
     std::vector<int> attention(tokens.size(), 1);
     return std::optional<json>{std::in_place,
         json{{"tokens", tokens}, {"labels", tokens}, {"loss_weights", weights},
@@ -224,8 +249,8 @@ NumericDataset write_numeric_dataset(sqlite3* db, const std::filesystem::path& t
     result.max_sequence_length = config.at("max_position_embeddings").get<int>();
     if (max_sequence_length < 2 || max_sequence_length > result.max_sequence_length)
         throw std::invalid_argument("training sequence length exceeds checkpoint configuration");
-    const auto tables = load_tables(tables_dir, result.vocab_size, model_config.parent_path() / "ime_vocab.json");
-    result.pad_token_id = tables.special.at("<PAD>");
+    const auto tables = load_tables(tables_dir, model_config.parent_path(), result.vocab_size);
+    result.pad_token_id = static_cast<int>(tables.pad);
     auto owned_query = sqlite::prepare(db,
         "WITH RECURSIVE lineage(id,parent_id) AS ("
         "SELECT id,parent_id FROM lora_runs WHERE id=?1 UNION ALL "

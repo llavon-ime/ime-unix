@@ -1,14 +1,14 @@
-Llavon IME LLaMA 250M GGUF Model Notice
+Llavon IME v2 250M GGUF Model Notice
 
 Component:
-  Llavon IME LLaMA 250M GGUF model weights, including the default
-  llavon-ime-llama-250m-Q4_K_M.gguf deployment build
+  Llavon IME v2 250M GGUF model weights, including the default
+  llavon-ime-v2-250m-Q4_K_M.gguf deployment build
 
 Creator and attribution:
   tony65535 / Llavon IME project
 
 Source:
-  https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF
+  https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF
 
 License:
   Creative Commons Attribution-NonCommercial 4.0 International

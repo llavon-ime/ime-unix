@@ -90,6 +90,10 @@ fcitx5 -r
 - 按 `Down` 開啟候選：依序是最佳預覽、原始按鍵，再來是其他中英切分與同音字。
 - 明確選過的內容會固定，之後的輸入不會再改它。
 
+### 關閉 她／它／牠（預設關閉）
+
+與 Windows 版相同的選項。開啟後，模型選出「她」「它」或「牠」時，改把其他排名最高的字放在第一位；其餘候選維持模型原本的相對順序，這三個字仍可從候選中選取。切換後從下一次預測生效。
+
 <details>
 <summary>許氏鍵盤範例</summary>
 
@@ -139,6 +143,9 @@ fcitx5 -r
 - 下載訓練用的基礎 checkpoint（未量化，與內附的 Q4 推論模型不同）
 - 安裝或更新本機 LoRA 訓練器
 - 啟動、取消訓練，查看訓練歷程，並切換要用哪一次訓練的結果
+- 輸入資料密碼後匯出訓練資料（與 Windows 版相同的 JSON 格式，未加密明文）
+
+**目前因 v2 模型更新，暫時停用模型微調（與 Windows 版相同）**；收集、檢視與匯出照常。個人化模型綁定訓練時的基礎模型，第一代模型訓練出的個人化模型無法在 v2 載入：輸入法會改用內附的預設模型，並從設定中移除該模型路徑。先前的紀錄都會保留，微調恢復後可以用新的基礎模型重新訓練。
 
 訓練資料、模型與管理介面都只存在本機。命令列操作與資料位置見 [`ime-unix-service/README.md`](ime-unix-service/README.md#選用的本機-lora-訓練)。
 
@@ -153,11 +160,13 @@ Linux 另有實驗性的記憶體前文來源 [`memscan`](memscan/README.md)：�
 
 ## 模型
 
-預設模型是 [`llavon-ime-llama-250m-Q4_K_M.gguf`](https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF)，約 2.5 億參數，透過 llama.cpp 在本機執行。Linux 套件內含 Vulkan 與 CPU backend，macOS 使用 Metal。
+預設模型是 [`llavon-ime-v2-250m-Q4_K_M.gguf`](https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF)，約 2.5 億參數，透過 llama.cpp 在本機執行。Linux 套件內含 Vulkan 與 CPU backend，macOS 使用 Metal。
 
 模型權重以 [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/deed.zh-hant) 授權：使用或散布時須註明來源，且僅限非商業用途。這與程式碼的 BSD 2-Clause License 分開適用。
 
-可在設定程式中換成其他 GGUF，或用環境變數 `LLAVON_IME_MODEL_PATH` 指定。
+可在設定程式中換成其他 GGUF，或用環境變數 `LLAVON_IME_MODEL_PATH` 指定。指定的模型不存在，或是為其他基礎模型（詞表不同）建置時，輸入法會改用內附的預設模型；詞表不同時也會從設定中移除該路徑。
+
+模型最多參考游標前 1024 字。上下文長度不再是設定，與 Windows 版相同，一律使用模型的訓練長度（4096）；舊設定檔裡的 `ContextLength` 會被忽略。
 
 ## 解除安裝
 

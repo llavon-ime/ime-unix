@@ -481,16 +481,18 @@ void NativeTests::legacyRunKeepsItsBaseModel() {
     const auto assetsPath = directory.path() + "/assets";
     const QString oldRevision(40, 'a');
     const QString currentRevision(40, 'b');
-    const auto writeCheckpoint = [&](const QString& revision, const QByteArray& marker) {
+    // The old run was trained from a first-generation checkpoint; the
+    // current download is the second generation (tokenizer-v7.json).
+    const auto writeCheckpoint = [&](const QString& revision, const QByteArray& marker, const char* vocabulary) {
         const auto root = assetsPath + "/" + revision;
         QVERIFY(QDir().mkpath(root));
-        for (const auto& name : {"config.json", "ime_vocab.json", "model.safetensors"}) {
+        for (const auto& name : {"config.json", vocabulary, "model.safetensors"}) {
             QFile file(root + "/" + name); QVERIFY(file.open(QIODevice::WriteOnly));
             QCOMPARE(file.write(marker + name), marker.size() + static_cast<qint64>(std::strlen(name)));
         }
     };
-    writeCheckpoint(oldRevision, "old-");
-    writeCheckpoint(currentRevision, "new-");
+    writeCheckpoint(oldRevision, "old-", "ime_vocab.json");
+    writeCheckpoint(currentRevision, "new-", "tokenizer-v7.json");
     QFile current(assetsPath + "/current.revision"); QVERIFY(current.open(QIODevice::WriteOnly));
     QCOMPARE(current.write(currentRevision.toUtf8() + '\n'), qint64(41)); current.close();
 
@@ -523,11 +525,14 @@ void NativeTests::legacyRunKeepsItsBaseModel() {
     QCOMPARE(bases.size(), 2);
     for (const auto value : bases) {
         const auto base = value.toObject();
-        if (base.value("revision").toString() == oldRevision)
+        if (base.value("revision").toString() == oldRevision) {
             oldFingerprint = base.value("fingerprint").toString();
+            QVERIFY(!base.value("compatible").toBool(true));
+        }
         if (base.value("current").toBool()) {
             QCOMPARE(base.value("revision").toString(), currentRevision);
             currentFingerprint = base.value("fingerprint").toString();
+            QVERIFY(base.value("compatible").toBool(false));
         }
     }
     QCOMPARE(oldFingerprint.size(), 64);
@@ -537,6 +542,22 @@ void NativeTests::legacyRunKeepsItsBaseModel() {
     QCOMPARE(runs.size(), 1);
     QCOMPARE(runs.first().toObject().value("base_model_revision").toString(), oldRevision);
     QCOMPARE(runs.first().toObject().value("base_model_fingerprint").toString(), oldFingerprint);
+    // The old run can no longer be applied or continued; the page offers to
+    // retrain on the current base instead.
+    QVERIFY(!runs.first().toObject().value("compatible").toBool(true));
+    QJsonObject state;
+    received = false;
+    backend.request("/api/state", {}, [&](const QJsonValue& value) { state = value.toObject(); received = true; });
+    QTRY_VERIFY_WITH_TIMEOUT(received, 10000);
+    QVERIFY(state.value("model_ready").toBool());
+    QCOMPARE(state.value("retrain").toObject().value("reason").toString(), QString("legacy"));
+    QCOMPARE(state.value("retrain").toObject().value("legacy_runs").toInt(), 1);
+    received = false;
+    QString refusal;
+    QObject::connect(&backend, &Backend::error, &backend, [&](const QString& message) { refusal = message; });
+    backend.request("/api/use-model", {{"id", "1"}}, [&](const QJsonValue&) { received = true; }, true);
+    QTRY_VERIFY_WITH_TIMEOUT(received || !refusal.isEmpty(), 10000);
+    QVERIFY(refusal.contains(QStringLiteral("舊版基礎模型")));
 }
 
 void NativeTests::unifiedSettings() {
@@ -758,8 +779,8 @@ void NativeTests::updateReplacementSafety() {
     QVERIFY(answered); QCOMPARE(preparation, UpdatePreparation::Ready);
 
     click(window, "settingsAdvancedToggle");
-    auto* contextLength = widget<QSpinBox>(window, "setting_context_length");
-    contextLength->setValue(contextLength->value() + 1);
+    auto* idleTimeout = widget<QSpinBox>(window, "setting_idle_timeout_seconds");
+    idleTimeout->setValue(idleTimeout->value() + 1);
     preparation = UpdatePreparation::Ready; answered = false;
     window.prepareForUpdate([&](UpdatePreparation result) { preparation = result; answered = true; });
     QVERIFY(answered); QCOMPARE(preparation, UpdatePreparation::Blocked);
@@ -846,34 +867,34 @@ void NativeTests::deferredSettingGroups() {
     Environment config("XDG_CONFIG_HOME", (directory.path() + "/config").toUtf8());
     llavon::lora::SettingsStore store;
     auto values = store.load(); values["candidate_page_size"] = 9; values["keyboard_layout"] = "ibm"; store.save(values);
-    const auto originalContext = values.value("context_length").toInt();
+    const auto originalTimeout = values.value("idle_timeout_seconds").toInt();
     llavon::lora::SettingsPage page(false); page.show();
     // Common settings are built at once; collapsed sections only when opened.
     QCOMPARE(page.findChild<QComboBox*>("setting_keyboard_layout")->currentData().toString(), QStringLiteral("ibm"));
     QVERIFY(!page.findChild<QSpinBox*>("setting_candidate_page_size"));
-    QVERIFY(!page.findChild<QSpinBox*>("setting_context_length"));
+    QVERIFY(!page.findChild<QSpinBox*>("setting_idle_timeout_seconds"));
     auto* advanced = page.findChild<QPushButton*>("settingsAdvancedToggle"); QVERIFY(advanced);
     auto* details = page.findChild<QPushButton*>("settingsDetailsToggle"); QVERIFY(details);
     QTest::mouseClick(advanced, Qt::LeftButton);
-    auto* context = page.findChild<QSpinBox*>("setting_context_length"); QVERIFY(context);
-    QCOMPARE(context->value(), originalContext);
+    auto* timeout = page.findChild<QSpinBox*>("setting_idle_timeout_seconds"); QVERIFY(timeout);
+    QCOMPARE(timeout->value(), originalTimeout);
     // A model or runtime edit waits for the explicit save, even while input
     // settings around it save on their own.
-    context->setValue(256); QVERIFY(page.isDirty());
+    timeout->setValue(256); QVERIFY(page.isDirty());
     QTest::mouseClick(details, Qt::LeftButton); QVERIFY(page.isDirty());
     auto* count = page.findChild<QSpinBox*>("setting_candidate_page_size"); QVERIFY(count); QCOMPARE(count->value(), 9);
     count->setValue(7);
     QTRY_COMPARE(store.load().value("candidate_page_size").toInt(), 7);
     auto saved = store.load();
-    QCOMPARE(saved.value("context_length").toInt(), originalContext);
+    QCOMPARE(saved.value("idle_timeout_seconds").toInt(), originalTimeout);
     QCOMPARE(saved.value("keyboard_layout").toString(), QStringLiteral("ibm"));
     QVERIFY(page.isDirty());
     // Collapsing a section keeps its edits.
     QTest::mouseClick(details, Qt::LeftButton); QVERIFY(!count->isVisible());
     QTest::mouseClick(details, Qt::LeftButton);
-    QCOMPARE(count->value(), 7); QCOMPARE(context->value(), 256);
+    QCOMPARE(count->value(), 7); QCOMPARE(timeout->value(), 256);
     QTest::mouseClick(page.findChild<QPushButton*>("saveSettings"), Qt::LeftButton);
-    saved = store.load(); QCOMPARE(saved.value("context_length").toInt(), 256);
+    saved = store.load(); QCOMPARE(saved.value("idle_timeout_seconds").toInt(), 256);
     QCOMPARE(saved.value("candidate_page_size").toInt(), 7);
     QCOMPARE(saved.value("keyboard_layout").toString(), QStringLiteral("ibm"));
     QVERIFY(!page.isDirty());
@@ -892,7 +913,7 @@ void NativeTests::settingsPresets() {
     QTemporaryDir directory; QVERIFY(directory.isValid());
     Environment config("XDG_CONFIG_HOME", (directory.path() + "/config").toUtf8());
     llavon::lora::SettingsStore store;
-    auto values = store.load(); values["keyboard_layout"] = "ibm"; values["context_length"] = 256;
+    auto values = store.load(); values["keyboard_layout"] = "ibm"; values["idle_timeout_seconds"] = 256;
     values["selection_keys"] = "asdfghjkl"; store.save(values);
     llavon::lora::SettingsPage page(false); page.show();
     auto* preset = page.findChild<QComboBox*>("settingsPreset"); QVERIFY(preset);
@@ -915,7 +936,7 @@ void NativeTests::settingsPresets() {
     QCOMPARE(saved.value("selection_keys").toString(), QStringLiteral("1234567890"));
     // Keyboard layout and runtime settings are outside every preset.
     QCOMPARE(saved.value("keyboard_layout").toString(), QStringLiteral("ibm"));
-    QCOMPARE(saved.value("context_length").toInt(), 256);
+    QCOMPARE(saved.value("idle_timeout_seconds").toInt(), 256);
     QCOMPARE(page.matchingPreset(), QStringLiteral("apple"));
     QCOMPARE(preset->findData(QStringLiteral("custom")), -1);
     QCOMPARE(page.findChild<QComboBox*>("setting_selection_keys")->currentData().toString(), QStringLiteral("1234567890"));
@@ -1194,8 +1215,8 @@ void NativeTests::guideIllustrations() {
     Manager window(&backend, {}, "settings"); window.show();
     QVERIFY(!window.findChild<llavon::lora::GuideIllustration*>());
     click(window, "settingsAdvancedToggle");
-    auto* context = widget<QSpinBox>(window, "setting_context_length");
-    const auto original = context->value(); context->setValue(original == 256 ? 128 : 256);
+    auto* timeout = widget<QSpinBox>(window, "setting_idle_timeout_seconds");
+    const auto original = timeout->value(); timeout->setValue(original == 256 ? 128 : 256);
     click(window, "openGuide"); auto* guide = widget<llavon::lora::GuidePage>(window, "usageGuide");
     auto* topics = widget<QTabWidget>(window, "guideTopics");
     // The topic illustrations render real widgets, which must stay inert.
@@ -1232,9 +1253,9 @@ void NativeTests::guideIllustrations() {
     QVERIFY(!window.findChild<QPushButton*>("setup"));
     QVERIFY(!QFile::exists(llavon::lora::SettingsStore::phrasesPath()));
     QVERIFY(!llavon::lora::UiPreferences::seen());
-    QCOMPARE(context->value(), original == 256 ? 128 : 256);
+    QCOMPARE(timeout->value(), original == 256 ? 128 : 256);
     QVERIFY(file.open(QIODevice::ReadOnly)); QCOMPARE(file.readAll(), before); file.close();
-    context->setValue(original); click(window, "saveSettings"); QVERIFY(window.close());
+    timeout->setValue(original); click(window, "saveSettings"); QVERIFY(window.close());
 }
 
 void NativeTests::guideDetailTopics() {
@@ -1341,17 +1362,17 @@ void NativeTests::quietInterface() {
     smart->click();
     click(window, "settingsAdvancedToggle");
     click(window, "reloadSettings"); QVERIFY(!widget<QLabel>(window, "settingsStatus")->isVisible());
-    auto* context = widget<QSpinBox>(window, "setting_context_length");
+    auto* timeout = widget<QSpinBox>(window, "setting_idle_timeout_seconds");
     auto* saveSettings = widget<QPushButton>(window, "saveSettings");
     QVERIFY(!saveSettings->isEnabled());
-    const auto original = context->value(); context->setValue(original == 256 ? 128 : 256);
+    const auto original = timeout->value(); timeout->setValue(original == 256 ? 128 : 256);
     QVERIFY(saveSettings->isEnabled());
     QVERIFY(widget<QListWidget>(window, "navigation")->currentItem()->text().endsWith(QStringLiteral("●")));
     // Undoing the edit is not an unsaved change.
-    context->setValue(original);
+    timeout->setValue(original);
     QVERIFY(!saveSettings->isEnabled()); QVERIFY(!widget<QLabel>(window, "settingsStatus")->isVisible());
     QVERIFY(!widget<QListWidget>(window, "navigation")->currentItem()->text().endsWith(QStringLiteral("●")));
-    context->setValue(original == 256 ? 128 : 256);
+    timeout->setValue(original == 256 ? 128 : 256);
     QVERIFY(widget<QLabel>(window, "settingsStatus")->isVisible());
     QCOMPARE(widget<QLabel>(window, "settingsStatus")->text(), QStringLiteral("尚未儲存"));
     click(window, "saveSettings");

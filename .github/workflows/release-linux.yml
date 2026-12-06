@@ -19,8 +19,8 @@ defaults:
     shell: bash
 
 env:
-  MODEL_REPOSITORY: "tony65535/llavon-ime-llama-250m-GGUF"
-  MODEL_FILE_NAME: "llavon-ime-llama-250m-Q4_K_M.gguf"
+  MODEL_REPOSITORY: "tony65535/llavon-ime-v2-250m-GGUF"
+  MODEL_FILE_NAME: "llavon-ime-v2-250m-Q4_K_M.gguf"
   RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
 
 jobs:

@@ -5,10 +5,7 @@
     "share/fcitx5/addon/llavon-ime.conf",
     "share/fcitx5/inputmethod/llavon-ime.conf",
     "share/llavon-ime/tables/bopomofo_char.json",
-    "share/llavon-ime/tables/tokens/bpmf.json",
-    "share/llavon-ime/tables/tokens/chars.json",
-    "share/llavon-ime/tables/tokens/latin.json",
-    "share/llavon-ime/tables/tokens/special_tokens.json"
+    "share/llavon-ime/tables/tokenizer-v2.json"
   ],
   "data_version": "@LLAVON_IME_DISPLAY_VERSION@",
   "version": "@LLAVON_IME_DISPLAY_VERSION@",

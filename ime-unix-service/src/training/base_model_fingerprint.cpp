@@ -17,6 +17,13 @@ void append_u64_le(crypto_hash_sha256_state& state, std::uint64_t value) {
 }
 }
 
+bool is_current_base_model(const std::filesystem::path& directory) {
+    for (const auto filename : kBaseModelFiles) {
+        if (!std::filesystem::is_regular_file(directory / filename)) return false;
+    }
+    return true;
+}
+
 bool valid_base_model_fingerprint(std::string_view fingerprint) noexcept {
     return fingerprint.size() == crypto_hash_sha256_BYTES * 2 &&
         fingerprint.find_first_not_of("0123456789abcdef") == std::string_view::npos;
@@ -29,8 +36,9 @@ std::string compute_base_model_fingerprint(const std::filesystem::path& director
     constexpr std::string_view format = "llavon-base-model-fingerprint-v1";
     crypto_hash_sha256_update(&state,
         reinterpret_cast<const unsigned char*>(format.data()), format.size());
-    constexpr std::array<std::string_view, 3> files{
-        "config.json", "ime_vocab.json", "model.safetensors"};
+    // The file names are hashed too, so the two generations never collide and
+    // fingerprints recorded for legacy runs stay reproducible.
+    const auto& files = std::filesystem::exists(directory / "ime_vocab.json") ? kLegacyBaseModelFiles : kBaseModelFiles;
     std::array<unsigned char, 1024 * 1024> buffer{};
     for (const auto filename : files) {
         append_u64_le(state, filename.size());

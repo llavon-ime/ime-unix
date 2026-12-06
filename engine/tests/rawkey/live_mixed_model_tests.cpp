@@ -1008,13 +1008,25 @@ RAWKEY_SUITE("production mixed model preview", production_mixed_model_preview) {
         RAWKEY_ASSERT(harness.last_commit() == "nefarious");
     }
     {
+        // A lone ㄅ has no syllable token in the model vocabulary: the table
+        // fixes it and the model sees it as context, not as a reading.
+        ScriptService service;
+        Harness harness(options(service));
+        harness.type("1 su3"); settled(harness);
+        RAWKEY_ASSERT(harness.preedit() == "ㄅ擬");
+        RAWKEY_ASSERT(service.contexts().back() == u"ㄅ");
+        harness.key("Return");
+        RAWKEY_ASSERT(harness.last_commit() == "ㄅ擬");
+    }
+    {
+        // ㄝˋ is a syllable token of the model vocabulary, so it is predicted
+        // together with the following reading.
         ScriptService service;
         Harness harness(options(service));
         harness.type(",4su3"); settled(harness);
-        RAWKEY_ASSERT(harness.preedit() == "誒擬");
-        RAWKEY_ASSERT(service.contexts().back() == u"誒");
+        RAWKEY_ASSERT(service.contexts().back().empty());
         harness.key("Return");
-        RAWKEY_ASSERT(harness.last_commit() == "誒擬");
+        RAWKEY_ASSERT(harness.last_commit().ends_with("擬"));
     }
     {
         ScriptService service(true);

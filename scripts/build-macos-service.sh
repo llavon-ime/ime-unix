@@ -30,8 +30,8 @@ set -euo pipefail
 #   LLAVON_IME_SKIP_LORA_GUI_RESTART    leave a running LoRA manager alone
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL_FILE="llavon-ime-llama-250m-Q4_K_M.gguf"
-MODEL_URL="${LLAVON_IME_MODEL_URL:-https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF/resolve/main/${MODEL_FILE}}"
+MODEL_FILE="llavon-ime-v2-250m-Q4_K_M.gguf"
+MODEL_URL="${LLAVON_IME_MODEL_URL:-https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF/resolve/main/${MODEL_FILE}}"
 MODEL_INSTALL_PATH="/Library/Application Support/llavon-ime/models/${MODEL_FILE}"
 INSTALL_PREFIX="${LLAVON_IME_SERVICE_INSTALL_PREFIX:-${HOME}/Library/fcitx5}"
 

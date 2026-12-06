@@ -44,9 +44,14 @@ share/llavon-ime/tables/
 
 ```bash
 dist/bin/llavon-ime-unix-service \
-  --model path/to/llavon-ime-llama-250m-Q4_K_M.gguf \
+  --model path/to/llavon-ime-v2-250m-Q4_K_M.gguf \
   --tables path/to/tables
 ```
+
+`--fallback-model PATH` 指定備用模型：`--model` 不存在，或詞表與表目錄的
+`tokenizer-v2.json` 不同（例如舊基礎模型訓練出的個人化模型）時改載入它。前端會傳入
+內附的預設模型。詞表不同而改用備用模型後，服務會從輸入法設定移除仍指向該模型的
+`ModelPath`（與 Windows 版相同），下次就直接使用預設模型。
 
 服務也接受透過 `LLAVON_IME_MODEL_PATH`、`LLAVON_IME_TABLES_DIR` 與
 `LLAVON_IME_UNIX_SOCKET_PATH` 環境變數設定。前端會使用已安裝的執行檔，而不是把
@@ -63,6 +68,26 @@ macOS 的 `~/Library/Application Support/llavon-ime/training/commits.sqlite3`。
 `llavon-ime-lora list` 檢視待處理紀錄，並用 `llavon-ime-lora exclude --id ID`
 或 `delete --id ID` 在訓練前移除紀錄。刪除已訓練過的紀錄會移除其儲存的文字與
 讀音，但不會回復已經訓練完成的 adapter。
+
+`llavon-ime-lora export-training-data --output FILE --password-env NAME` 驗證資料
+密碼後，把所有已儲存紀錄（含已訓練與已排除）解密寫成 JSON，格式與 Windows 版的
+訓練資料交換格式（`format_version` 1：`source_id`、`export_id`，以及每筆的
+`event_id`、`version`、`action`、`content.context`／`answer`／`padding`／`revice`）
+相同。`padding` 每項是 `syllable`＋`tone`（1–5）、`literal` 或 `rawReading` 之一；
+`revice` 表示曾手動選字。檔案是未加密明文，權限為 0600；不提供匯入。管理介面的
+資料頁有對應的「匯出訓練資料…」。
+
+**模型微調目前暫停**（與 Windows 版相同）：管理介面與後端都不會開始訓練，
+直到 lora-trainer 的發行版能匯出 v2（tied embedding）模型。以下訓練相關說明是
+恢復後的行為。
+
+訓練基底是 `tony65535/llavon-ime-v2-250m`（`config.json`、`tokenizer-v7.json`、
+`model.safetensors`）。訓練資料使用 ime-core 的 `EncodingTables`，序列格式與推論相同
+（`<BOS> 前文 <BPMF_START> 組字區 <SEP_01> 答案 <EOS>`），只有注音位置計算 loss；
+前文過長時保留最新的部分，並與推論一樣從標點後截斷。checkpoint 的
+`tokenizer-v7.json` 必須與安裝的 `tokenizer-v2.json` 逐 token 相同。第一代基礎模型
+（`ime_vocab.json`）訓練出的 run 會標示為舊版，不能套用或續訓；基礎模型更換後，
+管理介面會提示可用新基底重新訓練的筆數。
 
 輸入法選單的「**管理個人化訓練…**」動作會啟動 `llavon-ime-lora-gui`，這是一個
 獨立的 **C++23 / Qt 6 Widgets 原生桌面 app**，不使用 Python、瀏覽器、Electron 或

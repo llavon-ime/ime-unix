@@ -89,7 +89,7 @@ typedef struct {
     const char* service_path;          /* optional: service executable */
     const char* model_path;            /* optional */
     const char* tables_dir;            /* optional */
-    uint32_t context_length;           /* 0 = use the config value */
+    uint32_t context_length;           /* 0 = the model's training length */
     uint32_t threads;                  /* 0 = use the config value */
     int32_t gpu_layers;                /* LV_GPU_LAYERS_FROM_CONFIG or -2 (auto) */
     uint32_t idle_timeout_seconds;     /* 0 = use the config value */

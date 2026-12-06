@@ -43,9 +43,10 @@ add_executable(${IME_UNIX_SERVICE_TARGET}
     src/engine/stderr_logger.cpp
     src/session/session_manager.cpp
     src/training/commit_store.cpp
+    src/training/host_model_setting.cpp
 )
 target_link_libraries(${IME_UNIX_SERVICE_TARGET} PRIVATE llavon_ime_protocol ime-core::ime-core Threads::Threads ${LLAVON_IME_SQLITE_TARGET}
-    utf8cpp::utf8cpp unofficial-sodium::sodium)
+    utf8cpp::utf8cpp nlohmann_json::nlohmann_json unofficial-sodium::sodium)
 
 target_compile_features(${IME_UNIX_SERVICE_TARGET} PRIVATE cxx_std_23)
 set_target_properties(${IME_UNIX_SERVICE_TARGET} PROPERTIES
@@ -89,6 +90,7 @@ add_executable(llavon-ime-lora
     src/training/libtorch_cache.cpp
     src/training/numeric_dataset.cpp
     src/training/commit_store.cpp
+    src/training/training_export.cpp
     src/training/base_model_fingerprint.cpp
 )
 target_compile_features(llavon-ime-lora PRIVATE cxx_std_23)
@@ -98,7 +100,9 @@ target_compile_definitions(llavon-ime-lora PRIVATE
     LLAVON_IME_LORA_PINNED_COMMIT="${LLAVON_LORA_COMMIT}"
     LLAVON_IME_INSTALLED_LORA_TRAINER_PATH="${LLAVON_IME_INSTALLED_LORA_TRAINER_PATH}")
 target_include_directories(llavon-ime-lora PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(llavon-ime-lora PRIVATE llavon_ime_protocol ${LLAVON_IME_SQLITE_TARGET} utf8cpp::utf8cpp nlohmann_json::nlohmann_json unofficial-sodium::sodium)
+# Training rows use ime-core's EncodingTables; the static library contributes
+# only the tokenizer, not the inference backends.
+target_link_libraries(llavon-ime-lora PRIVATE llavon_ime_protocol ime-core::ime-core ${LLAVON_IME_SQLITE_TARGET} utf8cpp::utf8cpp nlohmann_json::nlohmann_json unofficial-sodium::sodium)
 install(TARGETS llavon-ime-lora RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 add_subdirectory(src/training/native)
 install(DIRECTORY "${IME_CORE_SOURCE_DIR}/table/"
@@ -140,6 +144,8 @@ if(IME_UNIX_SERVICE_BUILD_TESTS)
         src/engine/stderr_logger.cpp
         src/session/session_manager.cpp
         src/training/commit_store.cpp
+        src/training/host_model_setting.cpp
+        src/training/training_export.cpp
         src/training/base_model_fingerprint.cpp
         src/training/numeric_dataset.cpp
         src/training/lora_history_lca.cpp

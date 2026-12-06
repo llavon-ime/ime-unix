@@ -34,12 +34,11 @@ int run_service_transport_tests() {
     Config provider_config;
     provider_config.model_path = "/models/test.gguf";
     provider_config.inference_provider = "mlx";
-    provider_config.context_length = 256;
     provider_config.thread_count = 4;
     provider_config.gpu_layers = 8;
     auto provider_options = service_options_from_config(provider_config);
     if (provider_options.model_path != provider_config.model_path ||
-        provider_options.inference_provider != "mlx" || provider_options.context_length != 256 ||
+        provider_options.inference_provider != "mlx" || provider_options.context_length != 0 ||
         provider_options.threads != 4 || provider_options.gpu_layers != 8) return EXIT_FAILURE;
     auto changed_provider = provider_options;
     changed_provider.inference_provider = "llama_cpp";

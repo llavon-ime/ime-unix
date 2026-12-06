@@ -133,6 +133,7 @@ void HistoryGraph::setRuns(const QJsonArray& runs, const QJsonArray& bases, cons
             : base.value("model_path").toString() == activeModel;
         auto* root = new HistoryNode(id, QStringLiteral("Base model %1").arg(fingerprint.left(8)),
             QStringLiteral("原始模型 %1").arg(revision.left(12)),
+            !base.value("compatible").toBool(true) ? QStringLiteral("舊版基礎模型，無法再使用") :
             base.value("current").toBool() ? QStringLiteral("目前下載的基底") : QStringLiteral("可重新匯出並套用"),
             active, false, [this] { updateEdges(); });
         scene()->addItem(root); nodes_.insert(id, root);
@@ -145,8 +146,10 @@ void HistoryGraph::setRuns(const QJsonArray& runs, const QJsonArray& bases, cons
         auto* node = new HistoryNode(id, QStringLiteral("訓練 #%1").arg(id),
             QStringLiteral("%1強度，%2").arg(strengths.value(run.value("strength").toString(), QStringLiteral("未知")),
                 run.value("completed_at").toString().left(16).replace('T', ' ')),
-            QStringLiteral("新增 %1 筆，累計 %2 筆，%3 步").arg(valueText(run.value("record_count")),
-                valueText(run.value("cumulative_count")), valueText(run.value("optimizer_steps"))),
+            run.value("compatible").toBool(true)
+                ? QStringLiteral("新增 %1 筆，累計 %2 筆，%3 步").arg(valueText(run.value("record_count")),
+                      valueText(run.value("cumulative_count")), valueText(run.value("optimizer_steps")))
+                : QStringLiteral("舊版基礎模型訓練，無法再使用"),
             !activeModel.isEmpty() && run.value("model_path").toString() == activeModel,
             value == runs.first(), [this] { updateEdges(); });
         scene()->addItem(node); nodes_.insert(id, node);

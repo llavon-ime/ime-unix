@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MODEL_REPOSITORY: "tony65535/llavon-ime-llama-250m-GGUF"
-  MODEL_FILE_NAME: "llavon-ime-llama-250m-Q4_K_M.gguf"
+  MODEL_REPOSITORY: "tony65535/llavon-ime-v2-250m-GGUF"
+  MODEL_FILE_NAME: "llavon-ime-v2-250m-Q4_K_M.gguf"
   RELEASE_REPOSITORY: ${{ github.repository }}
 
 jobs:

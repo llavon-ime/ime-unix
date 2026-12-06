@@ -179,6 +179,7 @@ required_files=(
     "${PKGROOT}/usr/share/fcitx5/addon/llavon-ime.conf"
     "${PKGROOT}/usr/share/fcitx5/inputmethod/llavon-ime.conf"
     "${PKGROOT}/usr/share/llavon-ime/tables/bopomofo_char.json"
+    "${PKGROOT}/usr/share/llavon-ime/tables/tokenizer-v2.json"
     "${PKGROOT}${MODEL_INSTALL_PATH}"
     "${license_root}/llavon-ime/LICENSE"
     "${license_root}/llavon-ime-model/NOTICE"

@@ -25,6 +25,11 @@ struct NumericDataset {
     int max_sequence_length = 0;
 };
 
+// Throws unless the checkpoint's tokenizer-v7.json lists exactly the tokens of
+// the installed tables' tokenizer-v2.json and vocab_size of them.
+void verify_checkpoint_vocabulary(const std::filesystem::path& tables_dir,
+                                  const std::filesystem::path& checkpoint_dir, int vocab_size);
+
 NumericDataset write_numeric_dataset(sqlite3* db, const std::filesystem::path& tables,
                                       const std::filesystem::path& model_config,
                                       const std::filesystem::path& output, int max_sequence_length,

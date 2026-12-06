@@ -41,7 +41,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         message(FATAL_ERROR "LLAVON_LORA_COMMIT must be a 40-digit pinned commit")
     endif()
     set(LLAVON_IME_INSTALLED_LORA_TRAINER_PATH "${CMAKE_INSTALL_FULL_LIBDIR}/llavon-ime/tools/lora/llavon-lora")
-    add_executable(llavon-ime-lora ../lora_cli.cpp ../libtorch_cache.cpp ../numeric_dataset.cpp ../commit_store.cpp ../base_model_fingerprint.cpp)
+    # EncodingTables for training rows; uses the installed llama.cpp package
+    # without rebuilding it.
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../../ime-core" "${CMAKE_CURRENT_BINARY_DIR}/ime-core" EXCLUDE_FROM_ALL)
+    add_executable(llavon-ime-lora ../lora_cli.cpp ../libtorch_cache.cpp ../numeric_dataset.cpp ../commit_store.cpp
+        ../training_export.cpp ../base_model_fingerprint.cpp)
     target_compile_features(llavon-ime-lora PRIVATE cxx_std_23)
     set_target_properties(llavon-ime-lora PROPERTIES CXX_EXTENSIONS OFF)
     llavon_ime_enable_warnings(llavon-ime-lora)
@@ -49,7 +53,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         LLAVON_IME_LORA_PINNED_COMMIT="${LLAVON_LORA_COMMIT}"
         LLAVON_IME_INSTALLED_LORA_TRAINER_PATH="${LLAVON_IME_INSTALLED_LORA_TRAINER_PATH}")
     target_include_directories(llavon-ime-lora PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-    target_link_libraries(llavon-ime-lora PRIVATE llavon_ime_protocol ${LLAVON_IME_SQLITE_TARGET} utf8cpp::utf8cpp nlohmann_json::nlohmann_json unofficial-sodium::sodium)
+    target_link_libraries(llavon-ime-lora PRIVATE llavon_ime_protocol ime-core::ime-core ${LLAVON_IME_SQLITE_TARGET} utf8cpp::utf8cpp nlohmann_json::nlohmann_json unofficial-sodium::sodium)
     install(TARGETS llavon-ime-lora RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../../../ime-core/table/"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/llavon-ime/tables")
@@ -112,8 +116,8 @@ set_target_properties(llavon_job_process PROPERTIES CXX_EXTENSIONS OFF)
 target_link_libraries(llavon_job_process PUBLIC unofficial-sodium::sodium)
 llavon_ime_enable_warnings(llavon_job_process)
 add_executable(llavon-ime-lora-backend "${training}/manager_backend.cpp" "${training}/commit_store.cpp"
-    "${training}/lora_history_lca.cpp" "${training}/base_model_fingerprint.cpp"
-    "${training}/manager_database.cpp" "${training}/manager_model_policy.cpp")
+    "${training}/training_export.cpp" "${training}/lora_history_lca.cpp" "${training}/base_model_fingerprint.cpp"
+    "${training}/manager_database.cpp" "${training}/manager_model_policy.cpp" "${training}/host_model_setting.cpp")
 target_compile_features(llavon-ime-lora-backend PRIVATE cxx_std_23)
 set_target_properties(llavon-ime-lora-backend PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_definitions(llavon-ime-lora-backend PRIVATE LLAVON_NATIVE_GUI=1

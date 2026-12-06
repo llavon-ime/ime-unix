@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL_FILE="llavon-ime-llama-250m-Q4_K_M.gguf"
-MODEL_URL="${LLAVON_IME_MODEL_URL:-https://huggingface.co/tony65535/llavon-ime-llama-250m-GGUF/resolve/main/${MODEL_FILE}}"
+MODEL_FILE="llavon-ime-v2-250m-Q4_K_M.gguf"
+MODEL_URL="${LLAVON_IME_MODEL_URL:-https://huggingface.co/tony65535/llavon-ime-v2-250m-GGUF/resolve/main/${MODEL_FILE}}"
 MODEL_DIR="${LLAVON_IME_MODEL_DIR:-${ROOT_DIR}/models}"
 MODEL_PATH="${MODEL_DIR}/${MODEL_FILE}"
 MODEL_INSTALL_PATH="/usr/share/llavon-ime/models/${MODEL_FILE}"

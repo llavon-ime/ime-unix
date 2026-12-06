@@ -1,4 +1,5 @@
 #include "commit_store.hpp"
+#include "training_export.hpp"
 #include "base_model_fingerprint.hpp"
 #include "job_process.hpp"
 #include "manager_model_policy.hpp"
@@ -290,7 +291,7 @@ progress{width:100%;height:6px;accent-color:var(--accent);border:none;border-rad
         </span>
       </div>
       <progress id="model-progress" max="100" style="display:none"></progress>
-      <p class="field-hint">訓練使用 tony65535/llavon-ime-llama-250m（約 1 GB，CC-BY-NC-4.0）。訓練完成後由你決定何時套用。</p>
+      <p class="field-hint">訓練使用 tony65535/llavon-ime-v2-250m（約 1 GB，CC-BY-NC-4.0）。訓練完成後由你決定何時套用。</p>
     </div>
   </section>
   <section class="form-card">
@@ -508,7 +509,7 @@ const fields=[['rank','LoRA rank','8'],['alpha','LoRA alpha','16'],['dropout','L
   ['epochs','Epochs','5'],['max-steps','Max steps','-1'],['learning-rate','Learning rate','0.0001'],
   ['weight-decay','Weight decay','0'],['warmup-steps','Warmup steps','0'],
   ['max-grad-norm','Max gradient norm','1'],['save-every','Save every','0'],['seed','Seed','42'],
-  ['max-seq-length','Max sequence length','384'],['target-modules','Target modules','q_proj,v_proj']];
+  ['max-seq-length','Max sequence length','512'],['target-modules','Target modules','q_proj,v_proj']];
 const optionsView=document.getElementById('training-options');
 const advancedView=document.getElementById('advanced-options');
 const basicFields=new Set(['rank','alpha','epochs','learning-rate']);
@@ -1875,12 +1876,33 @@ private:
         std::string run_id, fingerprint, revision;
     };
 
+    // A checkpoint usable for training: complete and of the current generation.
+    bool current_revision(const std::string& revision) const {
+        return revision.size() == 40 && revision.find_first_not_of("0123456789abcdef") == std::string::npos &&
+               ime::unix_service::is_current_base_model(assets_root(options_) / revision);
+    }
+
+    // Runs trained from a first-generation checkpoint (ime_vocab.json, which
+    // downloads keep) produce models the input method can no longer load.
+    // A checkpoint that is not on disk is not judged here.
+    bool compatible_revision(const std::string& revision) const {
+        if (revision.size() != 40 || revision.find_first_not_of("0123456789abcdef") != std::string::npos) return true;
+        const auto directory = assets_root(options_) / revision;
+        return !fs::is_regular_file(directory / "ime_vocab.json") ||
+               ime::unix_service::is_current_base_model(directory);
+    }
+
+    static constexpr bool kTrainingSuspended = true;
+    static constexpr const char* kTrainingSuspendedMessage = "施工中：因 v2 版本更新，暫時停用模型微調功能";
+
+    static constexpr const char* kIncompatibleRun =
+        "這是舊版基礎模型訓練的結果，目前的輸入法無法載入。請用新的基礎模型重新訓練。";
+
     json base_models() {
         const auto assets = assets_root(options_);
         const auto revision = trim(last_log(assets / "current.revision"));
         const auto directory = assets / revision;
-        const bool ready = revision.size() == 40 && fs::is_regular_file(directory / "config.json") &&
-            fs::is_regular_file(directory / "ime_vocab.json") && fs::is_regular_file(directory / "model.safetensors");
+        const bool ready = current_revision(revision);
         if (ready && revision != cached_base_revision_) {
             cached_base_fingerprint_ = ime::unix_service::compute_base_model_fingerprint(directory);
             cached_base_revision_ = revision;
@@ -1890,7 +1912,7 @@ private:
             if (ready) result.push_back({{"id", "base:" + cached_base_fingerprint_},
                 {"fingerprint", cached_base_fingerprint_}, {"revision", revision},
                 {"model_path", (runs_root(options_) / ("base-" + cached_base_fingerprint_) /
-                    "base-Q4_K_M.gguf").string()}, {"current", true}});
+                    "base-Q4_K_M.gguf").string()}, {"current", true}, {"compatible", true}});
             return result;
         }
         DatabaseHandle handle(db_);
@@ -1983,7 +2005,8 @@ private:
             if (model.empty()) model = (runs_root(options_) / ("base-" + fingerprint) / "base-Q4_K_M.gguf").string();
             result.push_back({{"id", "base:" + fingerprint}, {"fingerprint", fingerprint},
                 {"revision", text(1)}, {"model_path", model},
-                {"current", ready && fingerprint == cached_base_fingerprint_}});
+                {"current", ready && fingerprint == cached_base_fingerprint_},
+                {"compatible", compatible_revision(text(1))}});
         }
         return result;
     }
@@ -1995,8 +2018,10 @@ private:
             if (!ime::unix_service::valid_base_model_fingerprint(fingerprint))
                 throw std::runtime_error("無效的訓練基底");
             for (const auto& base : bases)
-                if (base.value("fingerprint", "") == fingerprint)
+                if (base.value("fingerprint", "") == fingerprint) {
+                    if (!base.value("compatible", false)) throw std::runtime_error(kIncompatibleRun);
                     return {.run_id = {}, .fingerprint = fingerprint, .revision = base.value("revision", "")};
+                }
             throw std::runtime_error("找不到訓練基底");
         }
         if (!selection.empty()) {
@@ -2005,6 +2030,7 @@ private:
             const auto rows = query_database(db_,
                 ("SELECT COALESCE(base_model_fingerprint,''),base_revision FROM lora_runs WHERE id=" + selection).c_str(), 2);
             if (rows.size() != 1) throw std::runtime_error("找不到訓練基底");
+            if (!compatible_revision(rows[0][1].get<std::string>())) throw std::runtime_error(kIncompatibleRun);
             return {.run_id = selection, .fingerprint = rows[0][0].get<std::string>(),
                     .revision = rows[0][1].get<std::string>()};
         }
@@ -2313,7 +2339,8 @@ private:
                         {"id",extended ? row[8] : row[3]},
                         {"parent_id",extended ? std::stoll(row[10].get<std::string>()) : 0LL},
                         {"base_model_fingerprint", row[extended ? (requested ? 12 : 11) : 5]},
-                        {"base_model_revision", row[extended ? (requested ? 13 : 12) : 6]}};
+                        {"base_model_revision", row[extended ? (requested ? 13 : 12) : 6]},
+                        {"compatible", compatible_revision(row[extended ? (requested ? 13 : 12) : 6].get<std::string>())}};
             // The full request of a run decides the labels and details the
             // history shows; older runs simply carry none.
             if (requested && row[11].is_string()) {
@@ -2332,6 +2359,53 @@ private:
     }
 
     json runs() { (void)base_models(); return run_entries(); }
+
+    // After the base model changes (a new generation, or a replaced download)
+    // no run belongs to the current base yet. Records trained before are then
+    // untrained for it again, and the page offers to retrain them.
+    json retrain_status() {
+        if (!fs::is_regular_file(db_) || cached_base_fingerprint_.empty()) return nullptr;
+        const auto runs = query_database(db_, "SELECT COALESCE(base_model_fingerprint,''),base_revision FROM lora_runs", 2);
+        if (runs.empty()) return nullptr;
+        std::size_t current = 0, legacy = 0;
+        for (const auto& row : runs) {
+            if (row[0].get<std::string>() == cached_base_fingerprint_) ++current;
+            else if (!compatible_revision(row[1].get<std::string>())) ++legacy;
+        }
+        if (current != 0) return nullptr;
+        const auto counts = pending_count("/api/pending-count?base=");
+        return {{"reason", legacy == runs.size() ? "legacy" : "updated"}, {"runs", runs.size()},
+                {"legacy_runs", legacy}, {"records", counts.at("count")}, {"manual", counts.at("manual")}};
+    }
+
+    // False when the configured model is one the manager produced from an
+    // earlier base generation; the service then falls back to the installed
+    // model, and the page offers to switch back explicitly.
+    bool active_model_compatible(const std::string& active, const json& bases) {
+        if (active.empty() || !fs::is_regular_file(db_)) return true;
+        for (const auto& base : bases)
+            if (base.value("model_path", std::string{}) == active) return base.value("compatible", false);
+        for (const auto& row : query_database(db_, "SELECT model_path,base_revision FROM lora_runs", 2))
+            if (row[0].get<std::string>() == active) return compatible_revision(row[1].get<std::string>());
+        return true;  // a model the manager did not produce
+    }
+
+    // The Windows manager's plaintext training data exchange JSON. The
+    // password decrypts the records; it is checked before anything is written.
+    json export_training(const std::string& path, const std::string& password) {
+        if (path.empty()) throw std::runtime_error("請選擇匯出檔案位置");
+        if (password.empty()) throw std::runtime_error("請輸入資料密碼");
+        if (!fs::is_regular_file(db_)) throw std::runtime_error("尚未收集任何資料");
+        DatabaseHandle handle(db_);
+        if (!ime::unix_service::read_commit_protection(handle.get()).configured)
+            throw std::runtime_error("尚未設定資料密碼，沒有可匯出的資料");
+        try {
+            return {{"records", ime::unix_service::export_training_data(handle.get(), password, fs::path(path))}};
+        } catch (const std::runtime_error& error) {
+            if (std::string_view(error.what()) == "incorrect password") throw std::runtime_error("資料密碼不正確");
+            throw std::runtime_error(std::string("無法匯出訓練資料：") + error.what());
+        }
+    }
 
     // The history view adds the Tarjan shortcut of the Windows manager: the
     // common ancestor of the two newest runs when it is a third run.
@@ -2453,10 +2527,14 @@ private:
         }
         const auto assets = assets_root(options_);
         const auto revision = trim(last_log(assets / "current.revision"));
-        const bool ready = revision.size() == 40 && fs::is_regular_file(assets / revision / "config.json") &&
-            fs::is_regular_file(assets / revision / "ime_vocab.json") &&
-            fs::is_regular_file(assets / revision / "model.safetensors");
+        const bool ready = current_revision(revision);
+        // A checkpoint of the first generation is still "downloaded" but can
+        // no longer train models this input method loads.
+        const bool legacy_download = !ready && revision.size() == 40 &&
+            fs::is_regular_file(assets / revision / "ime_vocab.json");
         const auto bases = base_models();
+        const auto active = configured_model_path();
+        const auto retrain = ready ? retrain_status() : json(nullptr);
         json update = nullptr;
         if (job_.kind == "check" && job_.state == "completed") {
             if (data.find("update-available=true") != std::string::npos) update = true;
@@ -2502,14 +2580,18 @@ private:
                 {"base_model_fingerprint", ready ? cached_base_fingerprint_ : ""},
                 {"base_models", bases},
                 {"model_update_available", update},
-                {"active_model_path", configured_model_path()},
+                {"active_model_path", active},
+                {"active_model_compatible", active_model_compatible(active, bases)},
+                {"model_legacy", legacy_download},
+                {"retrain", retrain},
                 {"gpu", ime::unix_service::gpu_vendor()},
                 {"build", std::string(build_stamp)},
                 {"trainer_version", trainer_version},
                 {"trainer_gpu", trainer_gpu},
                 {"trainer_release_version", trainer_release},
                 {"trainer_update_available", trainer_update},
-                {"trainer_ready", trainer_ready(options_.trainer, options_.state)}};
+                {"trainer_ready", trainer_ready(options_.trainer, options_.state)},
+                {"training_suspended", kTrainingSuspended ? json(kTrainingSuspendedMessage) : json(nullptr)}};
     }
 
     void command(const std::string& action, const std::string& id) {
@@ -2589,6 +2671,8 @@ private:
             else if (action == "disable") set_recording(false);
             else if (action == "forget") forget_conversation_data();
             else throw std::runtime_error("unknown protection action");
+        } else if (request.path == "/api/export-training-data") {
+            return export_training(body.value("path", std::string{}), body.value("password", std::string{}));
         } else if (request.path == "/api/count-trainable") {
             // The confirmation dialog shows the number of records that will
             // actually be trained, not the raw pending count.
@@ -2600,7 +2684,7 @@ private:
                 throw std::runtime_error("請先下載基礎模型");
             if (!fs::is_directory(options_.tables)) throw std::runtime_error("找不到輸入法字表");
             const bool manual_only = body.value("only_manually_selected", false);
-            const auto max_length = body.value("max_seq_length", std::string("384"));
+            const auto max_length = body.value("max_seq_length", std::string("512"));
             if (max_length.empty() || max_length.size() > 4 ||
                 max_length.find_first_not_of("0123456789") != std::string::npos)
                 throw std::runtime_error("無效的序列長度");
@@ -2634,6 +2718,9 @@ private:
                           {"samples", report.value("samples", 0)},
                           {"skipped_ids", report.contains("skipped_ids") ? report["skipped_ids"] : json::array()}};
         } else if (request.path == "/api/train") {
+            // Like the Windows manager: fine-tuning waits for a trainer release
+            // that exports the second-generation (tied embedding) model.
+            if (kTrainingSuspended) throw std::runtime_error(kTrainingSuspendedMessage);
             if (!trainer_ready(options_.trainer, options_.state))
                 throw std::runtime_error("LoRA Trainer 尚未安裝或版本不符，請安裝／更新 LoRA Trainer");
             const bool manual_only = body.value("only_manually_selected", false);
@@ -2698,7 +2785,7 @@ private:
             if (process_.running()) throw std::runtime_error("請等待目前工作完成");
             const auto id = body.at("id").get<std::string>();
             if (id == "base" || id.starts_with("base:")) {
-                const auto selected = selected_base(id == "base" ? std::string{} : id);
+                const auto selected = selected_base(id == "base" ? std::string{} : id);  // rejects old generations
                 if (selected.fingerprint == cached_base_fingerprint_) {
                     // The current root is the model shipped with the service.
                     use_base_model();
@@ -2721,6 +2808,7 @@ private:
                 const auto rows = query_database(db_,
                     ("SELECT model_path,adapter_path,base_revision FROM lora_runs WHERE id=" + id).c_str(), 3);
                 if (rows.size() != 1) throw std::runtime_error("找不到已完成模型");
+                if (!compatible_revision(rows[0][2].get<std::string>())) throw std::runtime_error(kIncompatibleRun);
                 const fs::path model = rows[0][0].get<std::string>();
                 const fs::path adapter = rows[0][1].get<std::string>();
                 if (!fs::is_regular_file(model) || fs::file_size(model) == 0) {

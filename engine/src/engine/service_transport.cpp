@@ -1,6 +1,7 @@
 #ifndef _WIN32
 
 #include "service_transport.hpp"
+#include "engine/pronoun_preference.hpp"
 #include "util/unique_fd.hpp"
 #include "ipc/socket_io.hpp"
 #include "config/config.hpp"
@@ -84,8 +85,8 @@ protocol::ByteVector recv_frame(int fd, socket_io::Deadline deadline) {
 ServiceTransportOptions service_options_from_config(const Config& config, ServiceTransportOptions options,
                                                    bool preserve_model_path) {
     if (!preserve_model_path) options.model_path = config.model_path;
+    if (const auto installed = installed_model_path(); !installed.empty()) options.fallback_model_path = installed;
     options.inference_provider = config.inference_provider;
-    options.context_length = static_cast<std::uint32_t>(std::max(1, config.context_length));
     options.threads = static_cast<std::uint32_t>(std::max(1, config.thread_count));
     options.gpu_layers = config.gpu_layers;
     options.idle_timeout_seconds = static_cast<std::uint32_t>(std::max(1, config.idle_timeout_seconds));
@@ -93,7 +94,8 @@ ServiceTransportOptions service_options_from_config(const Config& config, Servic
 }
 
 bool same_service_runtime(const ServiceTransportOptions& left, const ServiceTransportOptions& right) {
-    return left.model_path == right.model_path && left.inference_provider == right.inference_provider &&
+    return left.model_path == right.model_path && left.fallback_model_path == right.fallback_model_path &&
+           left.inference_provider == right.inference_provider &&
            left.context_length == right.context_length &&
            left.threads == right.threads && left.gpu_layers == right.gpu_layers &&
            left.idle_timeout_seconds == right.idle_timeout_seconds;
@@ -117,6 +119,13 @@ void ServiceTransport::open_session(Callback callback) {
 void ServiceTransport::predict(const protocol::SessionId& session_id, std::uint64_t request_id,
                                std::uint64_t buffer_revision, std::u16string context,
                                std::vector<protocol::PaddingEntry> padding, Callback callback) {
+    if (prefer_non_pronoun_variants_.load()) {
+        callback = [forward = std::move(callback)](protocol::Message response) {
+            if (auto* prediction = std::get_if<protocol::Prediction>(&response))
+                apply_pronoun_variant_preference(prediction->candidates);
+            if (forward) forward(std::move(response));
+        };
+    }
     enqueue(RequestKind::Predict,
             protocol::Message{protocol::PredictRequest{session_id, request_id, buffer_revision, std::move(context), std::move(padding)}},
             std::move(callback));
@@ -374,9 +383,16 @@ bool ServiceTransport::ensure_connected() {
         arguments.emplace_back("--socket");
         arguments.emplace_back(options_.socket_path.string());
         if (!options_.model_path.empty()) { arguments.emplace_back("--model"); arguments.emplace_back(options_.model_path.string()); }
+        if (!options_.fallback_model_path.empty() && options_.fallback_model_path != options_.model_path) {
+            arguments.emplace_back("--fallback-model");
+            arguments.emplace_back(options_.fallback_model_path.string());
+        }
         if (!options_.tables_dir.empty()) { arguments.emplace_back("--tables"); arguments.emplace_back(options_.tables_dir.string()); }
         arguments.emplace_back("--inference-provider"); arguments.emplace_back(options_.inference_provider);
-        arguments.emplace_back("--context-length"); arguments.emplace_back(std::to_string(options_.context_length));
+        if (options_.context_length != 0) {
+            arguments.emplace_back("--context-length");
+            arguments.emplace_back(std::to_string(options_.context_length));
+        }
         arguments.emplace_back("--threads"); arguments.emplace_back(std::to_string(options_.threads));
         arguments.emplace_back("--gpu-layers"); arguments.emplace_back(options_.gpu_layers == -2 ? "auto" : std::to_string(options_.gpu_layers));
         arguments.emplace_back("--max-sessions"); arguments.emplace_back(std::to_string(options_.max_sessions));

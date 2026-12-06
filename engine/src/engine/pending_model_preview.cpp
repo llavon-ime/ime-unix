@@ -10,22 +10,34 @@
 
 namespace llavon::ime {
 
-PendingModelPreview::PendingModelPreview(Client client, const FallbackEngine& fallback,
-                                       ServiceTransport& transport, const std::filesystem::path& token_table)
-    : client_(std::move(client)), fallback_(fallback), transport_(transport) {
-    std::ifstream file(token_table);
-    if (!file) return;  // Older installations let the service validate readings.
-    const auto tokens = nlohmann::json::parse(file, nullptr, false);
-    if (!tokens.is_object()) return;
-    readings_.emplace();
-    for (const auto& [token, id] : tokens.items()) {
-        (void)id;
-        const auto value = utf8_to_u16(token);
-        if (value.size() > 2 && value.front() == u'<' && value.back() == u'>') {
-            readings_->insert(value.substr(1, value.size() - 2));
-        }
+std::u16string canonical_model_reading(std::u16string_view reading) {
+    std::u16string result(reading);
+    if (!result.empty() && result.back() == u' ') result.pop_back();
+    if (!result.empty() && result.front() == u'˙') {
+        result.erase(result.begin());
+        result.push_back(u'˙');
     }
+    return result;
 }
+
+ModelReadings load_model_readings(const std::filesystem::path& tokenizer_table) {
+    std::ifstream file(tokenizer_table);
+    if (!file) return nullptr;  // Older installations let the service validate readings.
+    const auto table = nlohmann::json::parse(file, nullptr, false);
+    if (!table.is_object() || !table.contains("tokens") || !table["tokens"].is_array()) return nullptr;
+    auto readings = std::make_shared<std::unordered_set<std::u16string>>();
+    for (const auto& token : table["tokens"]) {
+        if (!token.is_object() || token.value("kind", std::string{}) != "syllable") continue;
+        const auto text = token.value("text", std::string{});
+        if (!text.empty()) readings->insert(canonical_model_reading(utf8_to_u16(text)));
+    }
+    if (readings->empty()) return nullptr;
+    return readings;
+}
+
+PendingModelPreview::PendingModelPreview(Client client, const FallbackEngine& fallback,
+                                       ServiceTransport& transport, ModelReadings readings)
+    : client_(std::move(client)), fallback_(fallback), transport_(transport), readings_(std::move(readings)) {}
 
 PendingModelPreview::~PendingModelPreview() {
     alive_.reset();
@@ -40,7 +52,7 @@ PendingModelPreview::~PendingModelPreview() {
 }
 
 bool PendingModelPreview::supported(std::u16string_view reading) const {
-    return !readings_ || readings_->contains(std::u16string(reading));
+    return !readings_ || readings_->contains(canonical_model_reading(reading));
 }
 
 std::u16string PendingModelPreview::text(const MixedSegment& segment) {
@@ -89,7 +101,6 @@ std::optional<PendingModelPreview::Snapshot> PendingModelPreview::capture() cons
     result.buffer_revision = session->buffer.revision();
     result.caret = session->buffer.caret();
     result.layout = session->pending_token.layout;
-    result.context_length = config.context_length;
     result.sensitive = client_.sensitive();
     result.context = result.sensitive ? std::u16string{} : client_.context();
     // User-selected characters and exact literals in the buffer are fixed
@@ -112,7 +123,7 @@ std::optional<PendingModelPreview::Snapshot> PendingModelPreview::capture() cons
 
 bool PendingModelPreview::compatible(const Snapshot& a, const Snapshot& b) {
     return a.context == b.context && a.buffer_revision == b.buffer_revision && a.caret == b.caret &&
-           a.layout == b.layout && a.sensitive == b.sensitive && a.context_length == b.context_length &&
+           a.layout == b.layout && a.sensitive == b.sensitive &&
            a.candidate_only == b.candidate_only;
 }
 
@@ -225,7 +236,7 @@ void PendingModelPreview::advance(const std::shared_ptr<Job>& job) {
     for (const auto index : job->run) padding.push_back({false, path.segments[index].reading, 0});
     job->awaiting_id = ++next_request_;
     const auto reserved = 2 + padding.size() * 2;
-    const auto limit = static_cast<std::size_t>(std::max(0, job->snapshot.context_length));
+    const auto limit = kPredictionContextLength;
     const auto context = utf16_tail(job->snapshot.context + job->prefix, limit > reserved ? limit - reserved : 0);
     const std::weak_ptr<bool> alive = alive_;
     const auto post = client_.post;

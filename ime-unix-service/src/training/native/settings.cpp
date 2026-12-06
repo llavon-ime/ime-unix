@@ -60,7 +60,6 @@ QString settingHelp(const QString& key) {
     static const QMap<QString, QString> help{
         {"model_path", QStringLiteral("留空時使用隨輸入法安裝的模型。")},
         {"inference_provider", QStringLiteral("執行預測模型的方式；一般維持自動即可。")},
-        {"context_length", QStringLiteral("預測時參考的前文長度；越長越耗資源。")},
         {"thread_count", QStringLiteral("預測使用的 CPU 執行緒數。")},
         {"gpu_layers", QStringLiteral("交給顯示卡運算的模型層數；0 表示只用 CPU。")},
         {"idle_timeout_seconds", QStringLiteral("預測服務閒置超過這個秒數後釋放資源。")},
@@ -69,6 +68,7 @@ QString settingHelp(const QString& key) {
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
+        {"prefer_non_pronoun_variants", QStringLiteral("模型選出 她、它 或 牠 時，改把其他排名最高的字放在第一位；這三個字仍可在候選中選取。")},
         {"keyboard_layout", QStringLiteral("不確定就選「標準」：鍵盤上印的注音就是標準配置。")},
     };
     return help.value(key);
@@ -81,7 +81,7 @@ QString escapeValue(const QJsonObject& values) {
     return values.value("esc_clears_entire_buffer").toBool() ? QStringLiteral("clear_buffer") : QStringLiteral("clear_reading");
 }
 bool runtimeSetting(const QString& key) {
-    static const QSet<QString> keys{"model_path", "inference_provider", "context_length", "thread_count", "gpu_layers", "idle_timeout_seconds"};
+    static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "gpu_layers", "idle_timeout_seconds"};
     return keys.contains(key);
 }
 }

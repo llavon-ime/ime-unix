@@ -81,10 +81,35 @@ llavon::ime::core::CoreConfig RuntimeConfig::to_core_config(std::shared_ptr<llav
     };
 }
 
+namespace {
+
+bool usable_fallback(const RuntimeConfig& config) {
+    return !config.fallback_model_path.empty() && config.fallback_model_path != config.model_path &&
+           std::filesystem::is_regular_file(config.fallback_model_path);
+}
+
+std::shared_ptr<llavon::ime::core::Core> load_core(llavon::ime::core::CoreConfig& core_config,
+                                                   detail::RuntimeInferenceProvider configured) {
+    try {
+        return std::make_shared<llavon::ime::core::Core>(core_config);
+    } catch (const llavon::ime::core::ModelVocabularyMismatch&) {
+        throw;  // Another backend cannot fix the model file itself.
+    } catch (const std::exception& error) {
+        const auto fallback = detail::fallback_inference_provider(configured, core_config.inference_provider);
+        if (!fallback) throw;
+        std::clog << "[SRV] MLX initialization failed (" << error.what()
+                  << "); falling back to llama.cpp\n";
+        core_config.inference_provider = *fallback;
+        return std::make_shared<llavon::ime::core::Core>(core_config);
+    }
+}
+
+}  // namespace
+
 CoreRuntime::CoreRuntime(RuntimeConfig config) : config_(std::move(config)) {}
 
 void CoreRuntime::validate_configuration() const {
-    if (!std::filesystem::is_regular_file(config_.model_path)) {
+    if (!std::filesystem::is_regular_file(config_.model_path) && !usable_fallback(config_)) {
         throw std::runtime_error("model file not found: " + config_.model_path.string());
     }
     if (!std::filesystem::is_directory(config_.tables_dir)) {
@@ -92,10 +117,7 @@ void CoreRuntime::validate_configuration() const {
     }
 
     constexpr std::array required_tables{
-        "tokens/chars.json",
-        "tokens/latin.json",
-        "tokens/special_tokens.json",
-        "tokens/bpmf.json",
+        "tokenizer-v2.json",
         "bopomofo_char.json",
     };
     for (const auto* relative_path : required_tables) {
@@ -104,9 +126,7 @@ void CoreRuntime::validate_configuration() const {
             throw std::runtime_error("required table file not found: " + path.string());
         }
     }
-    if (config_.context_length == 0 || config_.threads == 0) {
-        throw std::runtime_error("context length and threads must be positive");
-    }
+    if (config_.threads == 0) throw std::runtime_error("threads must be positive");
 }
 
 std::unique_ptr<llavon::ime::core::Session> CoreRuntime::create_session() {
@@ -130,17 +150,32 @@ void CoreRuntime::ensure_loaded() {
         validate_configuration();
         auto logger = std::make_shared<StderrLogger>();
         auto core_config = config_.to_core_config(logger);
+        if (!std::filesystem::is_regular_file(core_config.model_path)) {
+            std::clog << "[SRV] model file not found: " << core_config.model_path.string()
+                      << "; using the installed model " << config_.fallback_model_path.string() << '\n';
+            core_config.model_path = config_.fallback_model_path;
+        }
         std::shared_ptr<llavon::ime::core::Core> core;
         try {
-            core = std::make_shared<llavon::ime::core::Core>(core_config);
-        } catch (const std::exception& error) {
-            const auto fallback = detail::fallback_inference_provider(
-                config_.inference_provider, core_config.inference_provider);
-            if (!fallback) throw;
-            std::clog << "[SRV] MLX initialization failed (" << error.what()
-                      << "); falling back to llama.cpp\n";
-            core_config.inference_provider = *fallback;
-            core = std::make_shared<llavon::ime::core::Core>(core_config);
+            core = load_core(core_config, config_.inference_provider);
+        } catch (const llavon::ime::core::ModelVocabularyMismatch& error) {
+            if (core_config.model_path == config_.fallback_model_path || !usable_fallback(config_)) throw;
+            std::clog << "[SRV] model " << core_config.model_path.string() << " has " << error.model_tokens()
+                      << " tokens but the tables expect " << error.tokenizer_tokens()
+                      << "; it was built for another base model. Using the installed model "
+                      << config_.fallback_model_path.string() << '\n';
+            const auto incompatible = core_config.model_path;
+            core_config.model_path = config_.fallback_model_path;
+            core_config.inference_provider = detail::resolve_inference_provider(config_.inference_provider);
+            core = load_core(core_config, config_.inference_provider);
+            // Only once the replacement loaded: drop the stale selection.
+            if (config_.incompatible_model_replaced) {
+                try {
+                    config_.incompatible_model_replaced(incompatible);
+                } catch (const std::exception& failure) {
+                    std::clog << "[SRV] unable to clear the incompatible model selection: " << failure.what() << '\n';
+                }
+            }
         }
         std::lock_guard lock(state_mutex_);
         core_ = std::move(core);

@@ -13,6 +13,7 @@
 #include "engine/core_runtime.hpp"
 #include "platform/server_strategy.hpp"
 #include "pipe/protocol.hpp"
+#include "training/host_model_setting.hpp"
 #include "platform/unix_socket_server.hpp"
 
 namespace {
@@ -20,9 +21,10 @@ namespace {
 void print_usage(const char* exe) {
     std::cout << "Usage: " << exe << " [options]\n"
               << "  --model PATH\n"
+              << "  --fallback-model PATH    used when --model is missing or built for another base model\n"
               << "  --tables PATH\n"
               << "  --inference-provider auto|mlx|llama_cpp (default auto)\n"
-              << "  --context-length N       (default 512)\n"
+              << "  --context-length N       (default: the model's training length)\n"
               << "  --threads N              (default 8)\n"
               << "  --gpu-layers auto|N      (default auto)\n"
               << "  --vulkan-pipeline-cache-dir PATH (default per-user cache; empty disables)\n"
@@ -61,10 +63,7 @@ std::filesystem::path default_tables_dir(const char* executable) {
 
     const auto has_required_tables = [](const std::filesystem::path& path) {
         return std::filesystem::is_regular_file(path / "bopomofo_char.json") &&
-               std::filesystem::is_regular_file(path / "tokens" / "chars.json") &&
-               std::filesystem::is_regular_file(path / "tokens" / "latin.json") &&
-               std::filesystem::is_regular_file(path / "tokens" / "special_tokens.json") &&
-               std::filesystem::is_regular_file(path / "tokens" / "bpmf.json");
+               std::filesystem::is_regular_file(path / "tokenizer-v2.json");
     };
 
     const auto cwd = std::filesystem::current_path();
@@ -102,6 +101,8 @@ int main(int argc, char* argv[]) {
                 return 0;
             } else if (argument == "--model") {
                 options.runtime.model_path = require_value("--model");
+            } else if (argument == "--fallback-model") {
+                options.runtime.fallback_model_path = require_value("--fallback-model");
             } else if (argument == "--tables") {
                 options.runtime.tables_dir = require_value("--tables");
             } else if (argument == "--inference-provider") {
@@ -158,11 +159,16 @@ int main(int argc, char* argv[]) {
         if (const char* value = env_value("LLAVON_IME_IDLE_TIMEOUT"))
             options.limits.idle_timeout = std::chrono::seconds(positive_number(value, "--idle-timeout"));
 
-        if (options.runtime.context_length == 0 ||
-            options.runtime.context_length > ime::unix_service::protocol::kMaxContextCodeUnits) {
+        if (options.runtime.context_length > ime::unix_service::protocol::kMaxContextCodeUnits) {
             throw std::runtime_error("--context-length is out of range");
         }
         if (options.runtime.threads == 0) throw std::runtime_error("--threads must be positive");
+        // Like the Windows service: once the installed model replaced a model
+        // built for another base model, forget that selection in the settings.
+        options.runtime.incompatible_model_replaced = [](const std::filesystem::path& model) {
+            if (ime::unix_service::forget_configured_model_path(model))
+                std::clog << "[SRV] removed the incompatible model from the input method settings\n";
+        };
         std::clog << "[SRV] IME Unix Service starting\n";
         auto server = ime::unix_service::create_server_strategy(std::move(options));
         std::clog << "[SRV] platform server: " << server->name() << '\n';

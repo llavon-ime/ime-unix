@@ -21,7 +21,8 @@ set(LLAVON_IME_TABLE_SOURCE_DIR
     "Source directory for the canonical ime-core tables"
 )
 
-if(NOT EXISTS "${LLAVON_IME_TABLE_SOURCE_DIR}/bopomofo_char.json")
+if(NOT EXISTS "${LLAVON_IME_TABLE_SOURCE_DIR}/bopomofo_char.json" OR
+   NOT EXISTS "${LLAVON_IME_TABLE_SOURCE_DIR}/tokenizer-v2.json")
     message(FATAL_ERROR "ime-core tables are missing; initialize submodules recursively")
 endif()
 
@@ -47,10 +48,8 @@ function(ime_fcitx5_install_destination output directory)
 endfunction()
 
 install(FILES "${LLAVON_IME_TABLE_SOURCE_DIR}/bopomofo_char.json"
+              "${LLAVON_IME_TABLE_SOURCE_DIR}/tokenizer-v2.json"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/llavon-ime/tables")
-install(DIRECTORY "${LLAVON_IME_TABLE_SOURCE_DIR}/tokens"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/llavon-ime/tables"
-        FILES_MATCHING PATTERN "*.json")
 
 find_package(Fcitx5 QUIET)
 if(Fcitx5_FOUND AND NOT WIN32)

@@ -113,6 +113,14 @@ private:
     QCheckBox *manualView_, *manualTrain_, *stabilize_;
     QPushButton *unlock_, *setup_, *lock_, *recording_, *forget_, *previous_, *next_, *exclude_, *delete_, *start_, *cancel_, *ancestor_;
     QTableWidget* records_;
+    // Plaintext export of the collected records (the Windows exchange JSON),
+    // and the notice shown after the base model changed.
+    QPushButton* exportTraining_ = nullptr;
+    QWidget* retrain_ = nullptr;
+    QLabel* retrainText_ = nullptr;
+    QPushButton *retrainStart_ = nullptr, *resetModel_ = nullptr;
+    void exportTrainingData();
+    void startRetraining();
     HistoryGraph* history_ = nullptr;
     QMap<QString, QJsonObject> historyRuns_;
     QProgressBar* progress_;

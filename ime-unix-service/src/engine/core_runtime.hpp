@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,10 +36,18 @@ std::filesystem::path default_vulkan_pipeline_cache_dir();
 
 struct RuntimeConfig {
     std::filesystem::path model_path;
+    // The model installed with the input method. Used instead of model_path when
+    // that file is missing or was built for another vocabulary (for example a
+    // personalized model trained from an older base model).
+    std::filesystem::path fallback_model_path;
+    // Called after a model built for another vocabulary was replaced by the
+    // fallback, so the selection can be dropped like on Windows.
+    std::function<void(const std::filesystem::path&)> incompatible_model_replaced;
     std::filesystem::path tables_dir;
     std::filesystem::path vulkan_pipeline_cache_dir = default_vulkan_pipeline_cache_dir();
     detail::RuntimeInferenceProvider inference_provider = detail::RuntimeInferenceProvider::automatic;
-    std::uint32_t context_length = 512;
+    // 0 = the model's training length, like the Windows service.
+    std::uint32_t context_length = 0;
     std::uint32_t threads = 8;
     int gpu_layers = -2;
 

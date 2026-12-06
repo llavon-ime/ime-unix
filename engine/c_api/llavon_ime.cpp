@@ -212,7 +212,8 @@ int lv_engine_create(const lv_engine_options* options, const lv_host* host, lv_e
         if (options->tables_dir != nullptr) transport.tables_dir = options->tables_dir;
         // Unset numeric options come from the effective config, so the service
         // runs with the same values the engine itself uses. The fcitx5 addon
-        // derives its transport from load_config() the same way.
+        // derives its transport from load_config() the same way. The context
+        // length is not a setting; 0 keeps the model's training length.
         if (options->context_length != 0) transport.context_length = options->context_length;
         if (options->threads != 0) transport.threads = options->threads;
         if (options->gpu_layers != LV_GPU_LAYERS_FROM_CONFIG) transport.gpu_layers = options->gpu_layers;

@@ -422,6 +422,8 @@ void Harness::set_config(std::string_view path, std::string_view value) {
         updated.keep_invalid_reading = on;
     } else if (path == "PunctuationStyle") {
         updated.punctuation_style = value == "apple" || value == "蘋果注音" ? "apple" : "chewing";
+    } else if (path == "PreferNonPronounVariants") {
+        updated.prefer_non_pronoun_variants = on;
     } else {
         fail((std::string("unmapped config path: ") + std::string(path)).c_str(), __FILE__, __LINE__);
     }
