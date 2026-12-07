@@ -115,6 +115,10 @@ const std::vector<ConfigField>& config_fields() {
         // Input behavior.
         boolean_field("space_selects_candidate", "ChooseCandidateUsingSpace", "空白鍵選取候選字", "輸入行為",
                       &Config::space_selects_candidate),
+        boolean_field("shift_space_toggles_width", "ShiftSpaceTogglesWidth", "Shift + 空白鍵切換全半形", "輸入行為",
+                      &Config::shift_space_toggles_width),
+        boolean_field("shift_toggles_language", "ShiftTogglesLanguage", "單按 Shift 切換中英文", "輸入行為",
+                      &Config::shift_toggles_language),
         choice_field("candidate_tab_action", "CandidateTabAction", "候選字窗 Tab 鍵", "輸入行為",
                      &Config::candidate_tab_action,
                      {{"expand", "展開候選頁", {}},

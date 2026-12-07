@@ -26,6 +26,8 @@ struct Config {
     // the next candidate.
     std::string candidate_tab_action = "expand";
     bool space_selects_candidate = true;
+    bool shift_space_toggles_width = false;
+    bool shift_toggles_language = false;
     std::string select_phrase = "before_cursor";
     bool move_cursor_after_selection = false;
     bool esc_clears_entire_buffer = false;

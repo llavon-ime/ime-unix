@@ -74,6 +74,14 @@ struct CoreTests {
         let context = core.allocateContext()
         core.attach(context, host: host)
 
+        // Physical Shift transitions can distinguish a tap from both keys
+        // being held, even while AppKit's combined Shift flag stays set.
+        precondition(KeyTranslation.symbol(keyCode: 0x38, charactersIgnoringModifiers: nil) == 0xffe1)
+        precondition(KeyTranslation.symbol(keyCode: 0x3c, charactersIgnoringModifiers: nil) == 0xffe2)
+        precondition(!KeyTranslation.modifierIsRelease(keyCode: 0x38, flags: 0x02, shift: true))
+        precondition(KeyTranslation.modifierIsRelease(keyCode: 0x38, flags: 0x04, shift: true))
+        precondition(KeyTranslation.modifierIsRelease(keyCode: 0x3c, flags: 0, shift: false))
+
         // Releases reach the engine and are never consumed.
         let releaseHandled = core.sendKey(context, keyCode: 0, charactersIgnoringModifiers: "a",
                                           modifiers: KeyModifiers(), capsLock: false, isRelease: true)

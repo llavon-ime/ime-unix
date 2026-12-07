@@ -50,7 +50,7 @@ final class LlavonInputController: IMKInputController, EngineHost {
     // MARK: - IMKInputController
 
     override func recognizedEvents(_ sender: Any!) -> Int {
-        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp]
+        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged]
         return Int(events.rawValue)
     }
 
@@ -64,6 +64,14 @@ final class LlavonInputController: IMKInputController, EngineHost {
                                                modifiers: Keysym.modifiers(for: event),
                                                capsLock: event.modifierFlags.contains(.capsLock),
                                                isRelease: event.type == .keyUp)
+        case .flagsChanged:
+            let modifiers = Keysym.modifiers(for: event)
+            return EngineBridge.shared.sendKey(contextId, keyCode: event.keyCode,
+                                               charactersIgnoringModifiers: nil, modifiers: modifiers,
+                                               capsLock: modifiers.capsLock,
+                                               isRelease: KeyTranslation.modifierIsRelease(
+                                                   keyCode: event.keyCode, flags: event.modifierFlags.rawValue,
+                                                   shift: modifiers.shift))
         default:
             return false
         }

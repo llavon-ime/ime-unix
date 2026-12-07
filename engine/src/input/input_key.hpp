@@ -20,6 +20,8 @@ inline constexpr char32_t Page_Down = 0xff56;
 inline constexpr char32_t End = 0xff57;
 inline constexpr char32_t Insert = 0xff63;
 inline constexpr char32_t Delete = 0xffff;
+inline constexpr char32_t ShiftLeft = 0xffe1;
+inline constexpr char32_t ShiftRight = 0xffe2;
 inline constexpr char32_t grave = 0x60;
 }  // namespace keysym
 
@@ -204,6 +206,24 @@ struct InputKey {
     // states is ignored on purpose.
     constexpr bool has_shortcut_modifier() const {
         return (states & kShortcutModifierMask) != 0;
+    }
+
+    constexpr bool is_shift_space() const {
+        return sym == U' ' && raw_has(InputKeyState::Shift);
+    }
+
+    constexpr bool has_non_shift_shortcut_modifier() const {
+        constexpr auto other_modifiers =
+            (kShortcutModifierMask & ~input_key_state(InputKeyState::Shift)) | InputKeyState::Meta;
+        return (states & other_modifiers) != 0;
+    }
+
+    constexpr bool is_plain_shift_space() const {
+        return is_shift_space() && !has_non_shift_shortcut_modifier();
+    }
+
+    constexpr bool is_plain_shift_key() const {
+        return (sym == keysym::ShiftLeft || sym == keysym::ShiftRight) && !has_non_shift_shortcut_modifier();
     }
 
     // Shift is held, or the keysym already carries the folded shifted symbol.

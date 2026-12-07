@@ -845,6 +845,19 @@ void NativeTests::settingsWithoutTrainingBackend() {
     QSignalSpy errors(&backend, &Backend::error), ready(&backend, &Backend::ready);
     Manager window(&backend, {}, "settings"); window.show();
     QVERIFY(window.findChild<QComboBox*>("setting_keyboard_layout"));
+    auto* widthToggle = widget<QCheckBox>(window, "setting_shift_space_toggles_width");
+    QVERIFY(!widthToggle->isChecked());
+    widthToggle->click();
+    llavon::lora::SettingsStore store;
+    QTRY_VERIFY(store.load().value("shift_space_toggles_width").toBool());
+    widthToggle->click();
+    QTRY_VERIFY(!store.load().value("shift_space_toggles_width").toBool());
+    auto* languageToggle = widget<QCheckBox>(window, "setting_shift_toggles_language");
+    QVERIFY(!languageToggle->isChecked());
+    languageToggle->click();
+    QTRY_VERIFY(store.load().value("shift_toggles_language").toBool());
+    languageToggle->click();
+    QTRY_VERIFY(!store.load().value("shift_toggles_language").toBool());
     QVERIFY(!window.findChild<QTableWidget*>("records"));
     QVERIFY(!window.findChild<QPushButton*>("startTraining"));
     QVERIFY(!window.findChild<llavon::lora::HistoryGraph*>("history"));
@@ -852,7 +865,7 @@ void NativeTests::settingsWithoutTrainingBackend() {
     click(window, "settingsDetailsToggle");
     auto* count = widget<QSpinBox>(window, "setting_candidate_page_size");
     count->setValue(7);
-    llavon::lora::SettingsStore store; QTRY_COMPARE(store.load().value("candidate_page_size").toInt(), 7);
+    QTRY_COMPARE(store.load().value("candidate_page_size").toInt(), 7);
     window.showPage("training");
     QVERIFY(window.findChild<QTableWidget*>("records"));
     QVERIFY(window.findChild<QPushButton*>("startTraining"));

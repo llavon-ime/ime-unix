@@ -68,6 +68,8 @@ QString settingHelp(const QString& key) {
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
+        {"shift_space_toggles_width", QStringLiteral("切換英數、空白與一般標點的字寬。關閉時，Shift + 空白鍵送出組字並加上空白。")},
+        {"shift_toggles_language", QStringLiteral("單按 Shift 再放開可在拉風內切換中英文。開啟全半形快捷鍵後，兩種模式都可以切換字寬。")},
         {"prefer_non_pronoun_variants", QStringLiteral("模型選出 她、它 或 牠 時，改把其他排名最高的字放在第一位；這三個字仍可在候選中選取。")},
         {"keyboard_layout", QStringLiteral("不確定就選「標準」：鍵盤上印的注音就是標準配置。")},
     };
@@ -250,7 +252,8 @@ SettingsPage::SettingsPage(bool phrases, QWidget* parent, const QString& tablePa
         // Model and runtime edits restart the service, so they keep an explicit save.
         actions = new QHBoxLayout; advanced->addLayout(actions);
         QJsonArray common;
-        for (const auto& key : {"keyboard_layout", presetKey, "smart_english", "selection_keys", "candidate_layout"})
+        for (const auto& key : {"keyboard_layout", presetKey, "smart_english", "shift_toggles_language",
+                                "shift_space_toggles_width", "selection_keys", "candidate_layout"})
             common.append(QJsonObject{{"key", key}});
         for (const auto item : SettingsStore::schema().value("fields").toArray()) {
             const auto field = item.toObject(); const auto key = field.value("key").toString();

@@ -89,6 +89,21 @@ struct InputSession {
     std::optional<InputKey> deferred_commit;
     // Which side the next macOS Zhuyin-style quote is; kept across commits.
     QuoteAlternation quotes;
+    bool full_width = false;
+    bool english_mode = false;
+    char32_t pending_shift_tap = 0;
+
+    // Convert at output so raw keys and the decoder's input stay editable.
+    static constexpr char32_t to_full_width(char32_t ch) noexcept {
+        if (ch == U' ') return U'\u3000';
+        if (ch >= U'!' && ch <= U'~') return ch + 0xfee0;
+        return ch;
+    }
+
+    void apply_output_width(std::u16string& text) const {
+        if (!full_width) return;
+        for (auto& ch : text) ch = static_cast<char16_t>(to_full_width(ch));
+    }
 
     void clear_pending_input() {
         pending_token.clear();

@@ -43,6 +43,7 @@ public:
     void deactivate(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void reset(const fcitx::InputMethodEntry& entry, fcitx::InputContextEvent& event) override;
     void reloadConfig() override;
+    std::string subModeLabelImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& context) override;
     void save() override;
     const fcitx::Configuration* getConfig() const override;
     void setConfig(const fcitx::RawConfig& config) override;
@@ -76,6 +77,7 @@ private:
     std::unordered_map<ContextId, fcitx::TrackableObjectReference<fcitx::InputContext>> contexts_;
     ImeInputContextPropertyFactory property_factory_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> capability_changed_handler_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> language_switch_handler_;
     fcitx::SimpleAction lora_manager_action_;
     fcitx::ScopedConnection lora_manager_connection_;
 #ifdef __linux__

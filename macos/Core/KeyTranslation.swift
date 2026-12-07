@@ -25,6 +25,8 @@ enum KeyTranslation {
         case 0x75: return 0xffff // Forward delete
         case 0x35: return 0xff1b // Escape
         case 0x39: return 0xffe5 // Caps Lock
+        case 0x38: return 0xffe1 // Left Shift
+        case 0x3c: return 0xffe2 // Right Shift
         case 0x47: return 0xff0b // Clear
         case 0x72: return 0xff6a // Help
         case 0x73: return 0xff50 // Home
@@ -56,6 +58,21 @@ enum KeyTranslation {
         }
         guard let scalar = charactersIgnoringModifiers?.unicodeScalars.first else { return 0 }
         return scalar.value
+    }
+
+    // AppKit's Shift flag is shared by both keys. Its device-dependent
+    // flags identify which key went up when the other one is still held.
+    static func modifierIsRelease(keyCode: UInt16, flags: UInt, shift: Bool) -> Bool {
+        let leftShift: UInt = 0x02
+        let rightShift: UInt = 0x04
+        let itsFlag: UInt
+        switch keyCode {
+        case 0x38: itsFlag = leftShift
+        case 0x3c: itsFlag = rightShift
+        default: return true
+        }
+        if flags & (leftShift | rightShift) == 0 { return !shift }
+        return flags & itsFlag == 0
     }
 
     // X11 modifier bits, matching the engine's InputKeyState.
