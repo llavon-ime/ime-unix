@@ -54,7 +54,7 @@ std::string predict_and_commit(const std::string& service, const std::string& mo
     options.model_path = model;
     options.tables_dir = std::filesystem::path(LLAVON_IME_TEST_TABLE_PATH).parent_path().string();
     options.config.smart_english = false;
-    options.config.gpu_layers = -2;
+    options.config.inference_device = "gpu";
     Harness harness(options);
     harness.set_surrounding("今天天氣很好，我們一起", 11, 11);
     harness.type("su3cl3");

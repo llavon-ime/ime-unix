@@ -229,7 +229,6 @@ std::string effective_model_path(std::string configured, const std::string& inst
 Config default_config() {
     Config cfg;
     cfg.model_path = installed_default_model_path();
-    cfg.gpu_layers = 0;
     const auto threads = std::thread::hardware_concurrency();
     // Use half the logical CPUs, rounded down; unknown/single-CPU hosts use one.
     cfg.thread_count = static_cast<int>(std::max(1u, threads / 2));

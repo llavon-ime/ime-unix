@@ -277,11 +277,15 @@ int run_config_tests() {
     });
     const auto expected_threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2));
     ok = ok && cfg.thread_count == expected_threads;
-    ok = ok && cfg.gpu_layers == 0;
+    ok = ok && cfg.inference_device == "gpu";
     const auto omitted_runtime = llavon::ime::config_from_json(nlohmann::json::object());
-    ok = ok && omitted_runtime.thread_count == expected_threads && omitted_runtime.gpu_layers == 0;
-    const auto explicit_runtime = llavon::ime::config_from_json({{"thread_count", 3}, {"gpu_layers", 999}});
-    ok = ok && explicit_runtime.thread_count == 3 && explicit_runtime.gpu_layers == 999;
+    ok = ok && omitted_runtime.thread_count == expected_threads && omitted_runtime.inference_device == "gpu";
+    const auto explicit_runtime = llavon::ime::config_from_json({{"thread_count", 3}, {"inference_device", "cpu"}});
+    ok = ok && explicit_runtime.thread_count == 3 && explicit_runtime.inference_device == "cpu";
+    // Earlier releases saved the CPU default as gpu_layers 0; such files move to the GPU.
+    const auto saved_cpu_default = llavon::ime::config_from_json({{"gpu_layers", 0}});
+    ok = ok && saved_cpu_default.inference_device == "gpu";
+    ok = ok && !llavon::ime::to_json(saved_cpu_default).contains("gpu_layers");
     ok = ok && cfg.idle_timeout_seconds == 1800;
     ok = ok && cfg.keyboard_layout == "standard";
     ok = ok && cfg.selection_keys == "1234567890";
@@ -305,7 +309,7 @@ int run_config_tests() {
     auto roundtrip = llavon::ime::config_from_json(json);
     ok = ok && !json.contains("context_length");
     ok = ok && roundtrip.thread_count == cfg.thread_count;
-    ok = ok && roundtrip.gpu_layers == cfg.gpu_layers;
+    ok = ok && roundtrip.inference_device == cfg.inference_device;
     ok = ok && roundtrip.idle_timeout_seconds == cfg.idle_timeout_seconds;
     ok = ok && roundtrip.selection_keys == cfg.selection_keys;
     ok = ok && roundtrip.candidate_tab_action == cfg.candidate_tab_action;
@@ -359,13 +363,13 @@ int run_config_tests() {
     setenv("XDG_CONFIG_HOME", config_root.c_str(), 1);
     std::filesystem::create_directories(llavon::ime::config_path().parent_path());
     const auto missing_file = llavon::ime::load_config();
-    ok = ok && missing_file.thread_count == expected_threads && missing_file.gpu_layers == 0;
+    ok = ok && missing_file.thread_count == expected_threads && missing_file.inference_device == "gpu";
     {
         std::ofstream output(llavon::ime::config_path());
         output << "ModelPath=/tmp/model.gguf\n"
                << "ContextLength=1024\n"
                << "ThreadCount=2\n"
-               << "GpuLayers=3\n"
+               << "InferenceDevice=CPU\n"
                << "IdleTimeoutSeconds=4\n"
                << "BopomofoKeyboardLayout=standard\n"
                << "SelectionKeys=asdfghjkl\n"
@@ -390,7 +394,7 @@ int run_config_tests() {
     ok = ok && loaded.smart_model_preview;
     ok = ok && loaded.model_path == "/tmp/model.gguf";
     ok = ok && loaded.thread_count == 2;
-    ok = ok && loaded.gpu_layers == 3;
+    ok = ok && loaded.inference_device == "cpu";
     ok = ok && loaded.idle_timeout_seconds == 4;
     ok = ok && loaded.keyboard_layout == "standard";
     ok = ok && loaded.selection_keys == "asdfghjkl";
@@ -416,7 +420,13 @@ int run_config_tests() {
     }
     const auto quoted_space_loaded = llavon::ime::load_config();
     ok = ok && quoted_space_loaded.model_path == "/Library/Application Support/llavon-ime/models/model.gguf";
-    ok = ok && quoted_space_loaded.thread_count == expected_threads && quoted_space_loaded.gpu_layers == 0;
+    ok = ok && quoted_space_loaded.thread_count == expected_threads && quoted_space_loaded.inference_device == "gpu";
+
+    {
+        std::ofstream output(llavon::ime::config_path());
+        output << "GpuLayers=0\n";
+    }
+    ok = ok && llavon::ime::load_config().inference_device == "gpu";
 
     {
         std::ofstream output(llavon::ime::config_path());
@@ -533,11 +543,11 @@ int run_config_tests() {
     std::filesystem::create_directories(llavon::ime::legacy_config_path().parent_path());
     {
         std::ofstream output(llavon::ime::legacy_config_path());
-        output << R"({"model_path":"/tmp/legacy.gguf","gpu_layers":7})";
+        output << R"({"model_path":"/tmp/legacy.gguf","gpu_layers":0})";
     }
     const auto legacy_loaded = llavon::ime::load_config();
     ok = ok && legacy_loaded.model_path == "/tmp/legacy.gguf";
-    ok = ok && legacy_loaded.gpu_layers == 7;
+    ok = ok && legacy_loaded.inference_device == "gpu";
 
     bool malformed_uses_default = false;
     {

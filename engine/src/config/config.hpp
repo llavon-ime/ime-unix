@@ -15,7 +15,10 @@ struct Config {
     std::string model_path;
     std::string inference_provider = "auto";
     int thread_count = 1;
-    int gpu_layers = 0;
+    // Where the model runs: "gpu" puts every layer on the GPU, "cpu" none.
+    // Replaces the gpu_layers count; files that still have only that key use
+    // this default.
+    std::string inference_device = "gpu";
     int idle_timeout_seconds = 1800;
     std::string keyboard_layout = "standard";
     std::string selection_keys = "1234567890";

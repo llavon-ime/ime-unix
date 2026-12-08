@@ -88,7 +88,8 @@ ServiceTransportOptions service_options_from_config(const Config& config, Servic
     if (const auto installed = installed_model_path(); !installed.empty()) options.fallback_model_path = installed;
     options.inference_provider = config.inference_provider;
     options.threads = static_cast<std::uint32_t>(std::max(1, config.thread_count));
-    options.gpu_layers = config.gpu_layers;
+    // -2 lets the service offload every layer.
+    options.gpu_layers = config.inference_device == "cpu" ? 0 : -2;
     options.idle_timeout_seconds = static_cast<std::uint32_t>(std::max(1, config.idle_timeout_seconds));
     return options;
 }

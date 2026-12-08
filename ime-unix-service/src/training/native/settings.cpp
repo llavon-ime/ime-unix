@@ -61,7 +61,7 @@ QString settingHelp(const QString& key) {
         {"model_path", QStringLiteral("留空時使用隨輸入法安裝的模型。")},
         {"inference_provider", QStringLiteral("執行預測模型的方式；一般維持自動即可。")},
         {"thread_count", QStringLiteral("預測使用的 CPU 執行緒數。")},
-        {"gpu_layers", QStringLiteral("交給顯示卡運算的模型層數；0 表示只用 CPU。")},
+        {"inference_device", QStringLiteral("預測模型在顯示卡或 CPU 上執行；一般維持顯示卡即可。")},
         {"idle_timeout_seconds", QStringLiteral("預測服務閒置超過這個秒數後釋放資源。")},
         {"selection_key_count", QStringLiteral("選字鍵中實際使用的按鍵數。")},
         {"candidate_page_size", QStringLiteral("候選窗每頁顯示的候選字數量。")},
@@ -81,7 +81,7 @@ QString escapeValue(const QJsonObject& values) {
     return values.value("esc_clears_entire_buffer").toBool() ? QStringLiteral("clear_buffer") : QStringLiteral("clear_reading");
 }
 bool runtimeSetting(const QString& key) {
-    static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "gpu_layers", "idle_timeout_seconds"};
+    static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "inference_device", "idle_timeout_seconds"};
     return keys.contains(key);
 }
 }

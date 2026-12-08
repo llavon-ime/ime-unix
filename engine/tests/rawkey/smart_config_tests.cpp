@@ -10,10 +10,10 @@ using namespace llavon::ime::rawkey;
 // decides; it can be toggled at any time. The config is GLOBAL across
 // scenarios, so every scenario sets the config it needs explicitly.
 RAWKEY_SUITE("smart config", engine_test_smart_config) {
-    // CPU/half-logical-CPU defaults retain the normal preview and Enter commit.
+    // GPU/half-logical-CPU defaults retain the normal preview and Enter commit.
     {
         Harness harness;
-        RAWKEY_ASSERT(harness.config().gpu_layers == 0);
+        RAWKEY_ASSERT(harness.config().inference_device == "gpu");
         RAWKEY_ASSERT(harness.config().thread_count ==
                       static_cast<int>(std::max(1u, std::thread::hardware_concurrency() / 2)));
         harness.type("su3");

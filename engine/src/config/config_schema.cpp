@@ -83,7 +83,8 @@ const std::vector<ConfigField>& config_fields() {
                       {"mlx", "MLX", {}},
                       {"llama_cpp", "llama.cpp", {"llama.cpp"}}}),
         integer_field("thread_count", "ThreadCount", "執行緒數", "模型與執行", &Config::thread_count, 1, 1024),
-        integer_field("gpu_layers", "GpuLayers", "顯示卡分層數", "模型與執行", &Config::gpu_layers, 0, 1024),
+        choice_field("inference_device", "InferenceDevice", "運算裝置", "模型與執行", &Config::inference_device,
+                     {{"gpu", "顯示卡", {}}, {"cpu", "CPU", {}}}),
         integer_field("idle_timeout_seconds", "IdleTimeoutSeconds", "閒置逾時秒數", "模型與執行",
                       &Config::idle_timeout_seconds, 0, 86400),
         // Keyboard and candidates.
