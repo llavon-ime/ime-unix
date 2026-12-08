@@ -54,6 +54,22 @@ def protocol_error(response: bytes) -> str:
     return response[38 : 38 + message_size].decode("utf-8", errors="replace")
 
 
+def top_candidates(prediction: bytes) -> str:
+    """First candidate of every segment of a Prediction frame."""
+    offset = 1 + 16 + 8 + 8  # type, session id, request id, buffer revision
+    (segments,) = struct.unpack_from("<I", prediction, offset)
+    offset += 4
+    text = ""
+    for _ in range(segments):
+        (count,) = struct.unpack_from("<I", prediction, offset)
+        offset += 4
+        if count == 0:
+            raise RuntimeError("Predict returned a segment without candidates")
+        text += chr(struct.unpack_from("<I", prediction, offset)[0])
+        offset += 4 * count
+    return text
+
+
 def verify(service: Path, model: Path, tables: Path) -> None:
     for path, description in ((service, "service"), (model, "model"), (tables, "tables")):
         if not path.exists():
@@ -91,21 +107,28 @@ def verify(service: Path, model: Path, tables: Path) -> None:
                     raise RuntimeError(f"OpenSession failed: {opened.hex()}")
                 session_id = opened[2:18]
 
-                reading = "ㄋㄧˇ".encode("utf-16le")
+                # Several syllables, checked by content: broken CPU logits once
+                # still answered a single syllable, only with the wrong character.
+                readings = ("ㄋㄧˇ", "ㄏㄠˇ")
                 predict = (
                     bytes([2])
                     + session_id
                     + struct.pack("<QQI", 1, 1, 0)
-                    + struct.pack("<I", 1)
-                    + bytes([0])
-                    + struct.pack("<I", 3)
-                    + reading
+                    + struct.pack("<I", len(readings))
+                    + b"".join(
+                        bytes([0]) + struct.pack("<I", len(reading)) + reading.encode("utf-16le")
+                        for reading in readings
+                    )
                 )
                 prediction = exchange(socket_path, predict, 180)
                 if not prediction or prediction[0] != 3:
                     if prediction and prediction[0] == 7:
                         raise RuntimeError(f"Predict failed: {protocol_error(prediction)}")
                     raise RuntimeError(f"Predict returned an unexpected frame: {prediction.hex()}")
+                top = top_candidates(prediction)
+                if top != "你好":
+                    raise RuntimeError(f"Predict returned {top!r} for ㄋㄧˇ ㄏㄠˇ instead of '你好'")
+
 
                 status = exchange(socket_path, bytes.fromhex("050000"), 10)
                 if len(status) < 29 or status[:2] != bytes.fromhex("0501"):
