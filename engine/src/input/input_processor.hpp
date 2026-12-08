@@ -121,7 +121,7 @@ struct InputEffect {
 
 // ClientCommitted: the host reports that the client inserted the displayed
 // preedit itself, so the composition is recorded but not committed again.
-enum class InputResetReason { Explicit, FocusOut, Deactivate, ClientCommitted };
+enum class InputResetReason { Explicit, FocusOut, Deactivate, ClientCommitted, LanguageSwitch };
 
 // Routes keys into an InputSession. Every input rule lives here so it can be
 // tested without a frontend; the engine only applies the returned effects.

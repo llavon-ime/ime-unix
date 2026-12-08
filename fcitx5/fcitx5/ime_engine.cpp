@@ -11,6 +11,7 @@
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
+#include <fcitx/globalconfig.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputpanel.h>
@@ -234,6 +235,21 @@ private:
     std::function<void(int)> turn_page_;
 };
 
+InputKey translate_key(const fcitx::KeyEvent& event) {
+    const auto raw_key = event.rawKey();
+    const fcitx::Key effective_key(event.key().sym(),
+                                   event.key().states() | (raw_key.states() & fcitx::KeyState::Meta),
+                                   event.key().code());
+    InputKey input_key;
+    input_key.sym = static_cast<char32_t>(effective_key.sym());
+    input_key.states = static_cast<std::uint32_t>(effective_key.states());
+    input_key.frontend_states = static_cast<std::uint32_t>(event.key().states());
+    input_key.raw_states = static_cast<std::uint32_t>(raw_key.states());
+    input_key.caps_lock = static_cast<bool>(raw_key.states() & fcitx::KeyState::CapsLock);
+    input_key.release = event.isRelease();
+    return input_key;
+}
+
 }  // namespace
 
 ImeEngine::ImeEngine(fcitx::Instance* instance)
@@ -277,6 +293,27 @@ ImeEngine::ImeEngine(fcitx::Instance* instance)
                 }).detach();
             });
         (void)instance_->inputContextManager().registerProperty("llavon-ime-input-state", &property_factory_);
+        // Give the active Llavon context its modifier events before Fcitx's
+        // global AltTriggerKeys handler. Other input methods retain that binding.
+        language_switch_handler_ = instance_->watchEvent(
+            fcitx::EventType::InputContextKeyEvent, fcitx::EventWatcherPhase::PreInputMethod,
+            [this](fcitx::Event& event) {
+                if (!engine_->config().shift_toggles_language) return;
+                auto& key_event = static_cast<fcitx::KeyEvent&>(event);
+                auto* context = key_event.inputContext();
+                if (!context || instance_->inputMethod(context) != "llavon-ime") return;
+                const auto id = context_id(context);
+                const auto* session = engine_->session(id);
+                if (!session) return;
+                const bool was_english = session->english_mode;
+                if (!engine_->handle_language_switch_key(id, translate_key(key_event))) return;
+                key_event.filter();
+                if (was_english != session->english_mode) {
+                    instance_->resetCompose(context);
+                    context->updateUserInterface(fcitx::UserInterfaceComponent::StatusArea);
+                    instance_->showInputMethodInformation(context);
+                }
+            });
         capability_changed_handler_ = instance_->watchEvent(
             fcitx::EventType::InputContextCapabilityAboutToChange, fcitx::EventWatcherPhase::Default,
             [this](fcitx::Event& event) {
@@ -357,19 +394,28 @@ void ImeEngine::keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event)
     if (input_context_ptr == nullptr) return;
 
     const ContextId id = context_id(input_context_ptr);
-    const auto raw_key = event.rawKey();
-    const fcitx::Key effective_key(event.key().sym(),
-                                   event.key().states() | (raw_key.states() & fcitx::KeyState::Meta),
-                                   event.key().code());
-    InputKey input_key;
-    input_key.sym = static_cast<char32_t>(effective_key.sym());
-    input_key.states = static_cast<std::uint32_t>(effective_key.states());
-    input_key.frontend_states = static_cast<std::uint32_t>(event.key().states());
-    input_key.raw_states = static_cast<std::uint32_t>(raw_key.states());
-    input_key.caps_lock = static_cast<bool>(raw_key.states() & fcitx::KeyState::CapsLock);
-    input_key.release = event.isRelease();
+    const auto input_key = translate_key(event);
+    const auto* session = engine_->session(id);
+    if (instance_ && session && session->english_mode && !is_sensitive(id) && !input_key.release &&
+        !input_key.has_shortcut_modifier()) {
+        // Fcitx owns XCompose state. Process its sequences before the engine
+        // receives individual ASCII keys for full-width output.
+        const auto composed = instance_->processComposeString(input_context_ptr, event.key().sym());
+        if (!composed || !composed->empty()) {
+            if (composed) input_context_ptr->commitString(*composed);
+            event.filterAndAccept();
+            return;
+        }
+    }
 
     if (engine_->key_event(id, input_key)) event.filterAndAccept();
+}
+
+std::string ImeEngine::subModeLabelImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& context) {
+    if (!engine_->config().shift_toggles_language) return entry.label();
+    const auto* property_state = property(&context);
+    const auto* session = property_state ? engine_->session(property_state->id) : nullptr;
+    return session && session->english_mode ? "英" : "中";
 }
 
 void ImeEngine::activate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event) {
@@ -576,6 +622,11 @@ bool ImeEngine::is_sensitive(ContextId context) {
     auto* input_context_ptr = input_context(context);
     if (input_context_ptr == nullptr) return true;
     return input_context_ptr->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+}
+
+std::chrono::milliseconds ImeEngine::modifier_only_key_timeout() const {
+    if (!instance_) return Host::modifier_only_key_timeout();
+    return std::chrono::milliseconds(instance_->globalConfig().modifierOnlyKeyTimeout());
 }
 
 std::string ImeEngine::program(ContextId context) {

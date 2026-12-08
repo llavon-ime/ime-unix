@@ -60,6 +60,7 @@ RenderState build_render_state(InputSession& session, const Config& config, Mixe
         } else {
             state.preedit.push_back({InputProcessor::current_preedit(session), false});
         }
+        for (auto& segment : state.preedit) session.apply_output_width(segment.text);
         prefix += pending;
         state.caret = prefix.size();
         if (session.buffer.marked_range()) {
@@ -110,6 +111,9 @@ RenderState build_render_state(InputSession& session, const Config& config, Mixe
 
     state.has_candidates = true;
     state.candidates = session.displayed_candidates;
+    if (state.candidate_target != RenderTarget::MarkingHint) {
+        for (auto& candidate : state.candidates) session.apply_output_width(candidate);
+    }
     state.page = session.candidate_view.page;
     state.page_size = page_size;
     state.page_count = page_count;

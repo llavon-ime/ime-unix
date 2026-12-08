@@ -192,6 +192,14 @@ void InputProcessor::request_prediction() {
 }
 
 void InputProcessor::commit_text(std::u16string text) {
+    session_->apply_output_width(text);
+    if (session_->full_width && effect_.training_sample) {
+        auto& sample = *effect_.training_sample;
+        session_->apply_output_width(sample.answer);
+        for (auto& entry : sample.entries) {
+            if (entry.literal) entry.character = InputSession::to_full_width(entry.character);
+        }
+    }
     effect_.commit = std::move(text);
 }
 
@@ -341,6 +349,25 @@ void InputProcessor::process_impl(const InputKey& key) {
     const auto layout = bopomofo_keyboard_layout(config_->keyboard_layout);
     const auto raw_symbol = key.sym;
 
+    if (config_->shift_space_toggles_width && key.is_shift_space()) {
+        if (!key.is_plain_shift_space()) return;
+        session_->full_width = !session_->full_width;
+        redraw();
+        consume();
+        return;
+    }
+
+    if (session_->english_mode) {
+        if (!session_->full_width || key.has_non_shift_shortcut_modifier()) return;
+        const auto code = static_cast<std::uint32_t>(key.sym);
+        const auto symbol = keypad_digit_keysym(code).value_or(keypad_operator_keysym(code).value_or(key.sym));
+        if (symbol >= U' ' && symbol <= U'~') {
+            commit_text(std::u16string(1, static_cast<char16_t>(symbol)));
+            consume();
+        }
+        return;
+    }
+
     // CapsLock state only exists in the raw key. When Chinese input is
     // disabled under CapsLock, everything passes through to the application
     // (mirrors McBopomofo's capsLockAllowChineseInput=False behavior) and the
@@ -379,7 +406,7 @@ void InputProcessor::process_impl(const InputKey& key) {
 
     // Shift+space commits the composition followed by a space; with an empty
     // buffer the key passes through (mirrors McBopomofo's Shift+space).
-    if (key.sym == U' ' && key.raw_has(InputKeyState::Shift)) {
+    if (key.is_shift_space()) {
         if (composition_empty(*session_)) {
             return;
         }
@@ -388,8 +415,8 @@ void InputProcessor::process_impl(const InputKey& key) {
         return;
     }
 
-    const auto chewing_punctuation =
-        chewing_punctuation_for_key(key, layout, punctuation_style_from_config(config_->punctuation_style));
+    const auto style = punctuation_style_from_config(config_->punctuation_style);
+    const auto chewing_punctuation = chewing_punctuation_for_key(key, layout, style);
     const bool punctuation_is_bopomofo = !key.has_blocking_modifier() &&
         lookup_bopomofo_key(raw_symbol, layout, false).has_value();
     const auto punctuation = punctuation_is_bopomofo ? std::nullopt : chewing_punctuation;
@@ -433,7 +460,7 @@ void InputProcessor::process_impl(const InputKey& key) {
     // progress absorbs the character it types (a digit, or `.`/`+`/`-`/`*`/
     // `/`/`=`) as a literal instead of being committed: the preedit stays
     // editable and the character commits with it. With nothing to compose the
-    // key falls through and is typed by the application.
+    // half-width key falls through and is typed by the application.
     auto keypad_literal = keypad_digit_keysym(static_cast<std::uint32_t>(key.sym));
     if (!keypad_literal) keypad_literal = keypad_operator_keysym(static_cast<std::uint32_t>(key.sym));
     if (keypad_literal) {
@@ -443,6 +470,11 @@ void InputProcessor::process_impl(const InputKey& key) {
             (void)transition_to(InputStateKind::Inputting);
             mark_prediction_dirty();
             redraw();
+            consume();
+            return;
+        }
+        if (session_->full_width) {
+            commit_text(std::u16string(1, static_cast<char16_t>(*keypad_literal)));
             consume();
             return;
         }
@@ -618,7 +650,15 @@ void InputProcessor::process_impl(const InputKey& key) {
     }
 
     if (punctuation) {
-        if (!session_->buffer.has_unfinished_reading()) {
+        const bool literal = style == PunctuationStyle::Microsoft && *punctuation == raw_symbol;
+        if (literal && session_->buffer.empty()) {
+            if (session_->full_width) {
+                commit_text(std::u16string(1, static_cast<char16_t>(raw_symbol)));
+                consume();
+            }
+            return;
+        }
+        if (literal || !session_->buffer.has_unfinished_reading()) {
             (void)session_->buffer.add_literal(session_->quotes.take(*punctuation));
             (void)transition_to(InputStateKind::Inputting);
             redraw();
@@ -781,7 +821,13 @@ void InputProcessor::process_impl(const InputKey& key) {
         return;
     }
 
-    if (key.sym == U' ' && session_->buffer.empty()) return;
+    if (key.sym == U' ' && session_->buffer.empty()) {
+        if (session_->full_width) {
+            commit_text(u" ");
+            consume();
+        }
+        return;
+    }
 
     if (const auto input = session_->buffer.add_bopomofo_key(static_cast<char32_t>(key.sym), layout,
                                                              config_->caps_lock_inputs_bopomofo)) {
@@ -808,6 +854,13 @@ void InputProcessor::process_impl(const InputKey& key) {
         redraw();
         consume();
         return;
+    }
+
+    // Layouts can leave printable keys (for example a compact layout's
+    // hyphen) unassigned. In full-width mode the client needs the shaped text.
+    if (session_->full_width && raw_symbol >= U' ' && raw_symbol <= U'~') {
+        commit_composition_with(raw_symbol);
+        consume();
     }
 }
 
@@ -1050,9 +1103,8 @@ bool InputProcessor::handle_english_letter(char32_t letter, bool caps_on) {
         return true;
     }
 
-    // DirectlyOutputUppercase: an empty composition passes the key through,
-    // a non-empty composition commits together with the uppercase letter.
-    if (composition_empty(*session_)) return false;
+    // The application can type the half-width letter itself when idle.
+    if (composition_empty(*session_) && !session_->full_width) return false;
     const bool follows_chinese = session_->pending_provenance.follows_chinese() ||
         composition_contains_chinese(*session_);
     const char32_t upper = letter >= U'a' && letter <= U'z' ? letter + (U'A' - U'a') : letter;

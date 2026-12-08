@@ -14,12 +14,14 @@ enum class PunctuationStyle {
     // macOS Zhuyin: \ types 、, ' and " type quotes that alternate between
     // opening and closing, _ types ＿ and ^ types ＾.
     Apple,
+    // Windows-style Ctrl shortcuts select Chinese marks; other punctuation is literal.
+    Microsoft,
 };
 
 // Maps Config::punctuation_style; unknown values use the Chewing table.
 PunctuationStyle punctuation_style_from_config(std::string_view value) noexcept;
 
-// The full-width mark an ASCII punctuation key types under a style. Quote keys
+// The character an ASCII punctuation key types under a style. Quote keys
 // under the Apple style return the opening quote (‘ or “); QuoteAlternation
 // decides which side is actually typed.
 std::optional<char32_t> punctuation_for_ascii(char32_t key, PunctuationStyle style);

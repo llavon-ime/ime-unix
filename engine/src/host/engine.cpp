@@ -55,18 +55,27 @@ bool client_reports_text(Host& host, ContextId context) {
 // its rendered candidate once visible. They are removed from the context
 // after the memory location has been confirmed.
 std::u16string probe_anchor(const InputSession& session) {
-    if (!session.pending_token.empty()) return InputProcessor::pending_rendered_text(session);
+    if (!session.pending_token.empty()) {
+        auto text = InputProcessor::pending_rendered_text(session);
+        session.apply_output_width(text);
+        return text;
+    }
     const auto& segments = session.buffer.segments();
     for (auto it = segments.rbegin(); it != segments.rend(); ++it) {
         if (it->empty()) continue;
-        if (it->complete() && it->visible_candidate()) return it->rendered_text();
-        return it->reading();
+        auto text = it->complete() && it->visible_candidate() ? it->rendered_text() : it->reading();
+        session.apply_output_width(text);
+        return text;
     }
     return {};
 }
 
 std::u16string probe_preedit_prefix(const InputSession& session) {
-    if (!session.pending_token.empty()) return session.buffer.rendered_composition();
+    if (!session.pending_token.empty()) {
+        auto prefix = session.buffer.rendered_composition();
+        session.apply_output_width(prefix);
+        return prefix;
+    }
     const auto& segments = session.buffer.segments();
     const auto last = std::ranges::find_if(segments.rbegin(), segments.rend(),
                                            [](const auto& segment) { return !segment.empty(); });
@@ -75,6 +84,7 @@ std::u16string probe_preedit_prefix(const InputSession& session) {
     for (auto it = segments.begin(); it != last.base() - 1; ++it) {
         prefix += it->rendered_text();
     }
+    session.apply_output_width(prefix);
     return prefix;
 }
 
@@ -194,23 +204,53 @@ bool Engine::has_context(ContextId context) const {
     return sessions_.find(context) != sessions_.end();
 }
 
+bool Engine::handle_language_switch_key(ContextId context, const InputKey& key) {
+    if (!config_.shift_toggles_language) return false;
+    if (!key.is_plain_shift_key() || host_.is_sensitive(context)) {
+        if (auto* session = find(context)) session->pending_shift_tap = 0;
+        return false;
+    }
+
+    auto& session = find_or_create(context);
+    if (!key.release) {
+        // Pressing both Shift keys counts as a chord, just like Shift+letter.
+        if (session.pending_shift_tap == 0) {
+            session.pending_shift_tap = key.sym;
+            session.shift_pressed_at = std::chrono::steady_clock::now();
+        } else if (session.pending_shift_tap != key.sym) {
+            session.pending_shift_tap = 0;
+        }
+    } else if (std::exchange(session.pending_shift_tap, 0) == key.sym) {
+        const auto timeout = host_.modifier_only_key_timeout();
+        if (timeout.count() >= 0 && std::chrono::steady_clock::now() - session.shift_pressed_at > timeout) {
+            return true;
+        }
+        session.english_mode = !session.english_mode;
+        // Keep visible text as when leaving a field. Discard an unfinished
+        // reading and leave the separate width setting alone.
+        reset(context, InputResetReason::LanguageSwitch, false);
+    }
+    return true;
+}
+
 bool Engine::key_event(ContextId context, const InputKey& key) {
-    // Releases reach the engine so key policy lives here instead of in the
-    // host; they carry no input meaning today.
-    if (key.release) return false;
+    if (handle_language_switch_key(context, key) || key.release) return false;
+    auto& session = find_or_create(context);
+    if (session.english_mode && host_.is_sensitive(context)) return false;
     // An immediate Backspace withdraws the commit the user is correcting; any
     // other key means the correction window is over.
     if (key.sym == keysym::BackSpace) withdraw_recent_commit(context);
     else recent_commit_.reset();
-    auto& session = find_or_create(context);
     const auto normalized_key = normalize_key(key);
+    const bool shift_space = normalized_key.is_shift_space();
+    const bool width_toggle = config_.shift_space_toggles_width && normalized_key.is_plain_shift_space();
     const bool submit = !session.symbol_menu.active() &&
         ((is_return_keysym(static_cast<std::uint32_t>(normalized_key.sym)) && !normalized_key.has_shortcut_modifier() &&
           !session.choosing_candidate() && !session.buffer.marked_range()) ||
-         (normalized_key.sym == U' ' && normalized_key.raw_has(InputKeyState::Shift)));
+         (shift_space && !config_.shift_space_toggles_width));
     if (session.deferred_commit && submit) return true;
-    session.deferred_commit.reset();
-    if (config_.smart_english) resync_context(context, session);
+    if (!width_toggle) session.deferred_commit.reset();
+    if (config_.smart_english && !session.english_mode) resync_context(context, session);
     if (submit && !InputProcessor::composition_empty(session) &&
         (session.prediction.pending || !pending_model_idle(context))) {
         session.deferred_commit = key;
@@ -290,6 +330,7 @@ void Engine::reset(ContextId context, InputResetReason reason, bool clear_contex
     auto* session = find(context);
     if (session == nullptr) return;
     session->deferred_commit.reset();
+    session->pending_shift_tap = 0;
     pending_models_.erase(context);
     if (memory_context_) memory_context_->invalidate();
     if (recent_commit_ && recent_commit_->context == context) recent_commit_.reset();
@@ -319,7 +360,14 @@ RenderState Engine::render_state(ContextId context) {
 }
 
 void Engine::set_config(Config config, bool settle_sessions) {
-    for (auto& [context, session] : sessions_) session->deferred_commit.reset();
+    for (auto& [context, session] : sessions_) {
+        session->deferred_commit.reset();
+        if (!config.shift_space_toggles_width) session->full_width = false;
+        if (!config.shift_toggles_language) {
+            session->english_mode = false;
+            session->pending_shift_tap = 0;
+        }
+    }
     config_ = std::move(config);
     transport_.set_pronoun_variant_preference(config_.prefer_non_pronoun_variants);
     pending_models_.clear();
@@ -885,7 +933,10 @@ std::optional<std::u16string> Engine::strip_accessibility_preedit(const InputSes
 
     std::vector<PreeditSegmentState> states;
     states.reserve(storage.size());
-    for (const auto& [rendered, reading] : storage) states.push_back({rendered, reading});
+    for (auto& [rendered, reading] : storage) {
+        session.apply_output_width(rendered);
+        states.push_back({rendered, reading});
+    }
     return strip_preedit_suffix(sample, states);
 }
 

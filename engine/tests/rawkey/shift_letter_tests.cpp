@@ -1,5 +1,8 @@
 #include "raw_key_harness.hpp"
 
+#include <chrono>
+#include <thread>
+
 using namespace llavon::ime::rawkey;
 
 // Shift+letter types English directly (DirectlyOutputUppercase, the default),
@@ -117,7 +120,183 @@ RAWKEY_SUITE("shift space", shift_space) {
     }
     {
         Harness harness;
-        harness.key(Key("space").with(kShift));
+        RAWKEY_ASSERT(!harness.key_accepted("Shift+space"));
         RAWKEY_ASSERT(harness.preedit().empty());
     }
+}
+
+RAWKEY_SUITE("shift space toggles full-width output", shift_space_width) {
+    Harness harness;
+    harness.set_config_json(R"({"shift_space_toggles_width":true})");
+
+    RAWKEY_ASSERT(!harness.key_accepted("Shift+Control+space"));
+    harness.key("Shift+1");
+    harness.expect_commit("！");
+
+    RAWKEY_ASSERT(harness.key_accepted("Shift+space"));
+    RAWKEY_ASSERT(harness.commits().size() == 1);
+    harness.expect_direct_commit("Ａ", Key("Shift+a"));
+    harness.expect_direct_commit("５", Key("KP_5"));
+    harness.expect_direct_commit("　", Key("space"));
+
+    harness.type("su3");
+    harness.key("Shift+1");
+    RAWKEY_ASSERT(harness.preedit() == "你！");
+    RAWKEY_ASSERT(harness.key_accepted("Shift+space"));
+    RAWKEY_ASSERT(harness.preedit() == "你！");
+    harness.expect_commit("你！");
+    RAWKEY_ASSERT(!harness.key_accepted("Shift+a"));
+
+    harness.key("Shift+space");
+    harness.set_config_json("{}");
+    harness.type("su3");
+    harness.expect_direct_commit("你 ", Key("Shift+space"));
+}
+
+RAWKEY_SUITE("shift space preserves Chinese punctuation", shift_space_punctuation) {
+    for (bool smart : {false, true}) {
+        HarnessOptions options;
+        options.config.shift_space_toggles_width = true;
+        options.config.smart_english = smart;
+        Harness chewing(options);
+        options.config.punctuation_style = "apple";
+        Harness apple(options);
+        for (bool full_width : {false, true}) {
+            if (full_width) {
+                chewing.key("Shift+space");
+                apple.key("Shift+space");
+            }
+            for (const auto* key : {"[", "]", "Shift+,", "Shift+.", "{", "}", "\""}) {
+                chewing.key(key);
+            }
+            chewing.expect_commit("「」，。『』；");
+            apple.key("\\");
+            apple.key("'");
+            apple.key("'");
+            apple.expect_commit("、‘’");
+        }
+    }
+}
+
+RAWKEY_SUITE("shift space toggles smart input width", shift_space_smart_width) {
+    HarnessOptions options;
+    options.config.smart_english = true;
+    options.config.shift_space_toggles_width = true;
+    Harness harness(options);
+
+    harness.type("hello");
+    RAWKEY_ASSERT(harness.preedit() == "hello");
+    RAWKEY_ASSERT(harness.key_accepted("Shift+space"));
+    RAWKEY_ASSERT(harness.commits().empty());
+    RAWKEY_ASSERT(harness.preedit() == "ｈｅｌｌｏ");
+    harness.key("space");
+    RAWKEY_ASSERT(harness.preedit() == "ｈｅｌｌｏ　");
+    harness.expect_commit("ｈｅｌｌｏ　");
+}
+
+RAWKEY_SUITE("shift tap switches language independently of width", shift_tap_language) {
+    using namespace llavon::ime;
+    Harness harness;
+    const Key left(keysym::ShiftLeft);
+    const Key right(keysym::ShiftRight);
+    harness.key(left);
+    harness.key(left.released());
+    RAWKEY_ASSERT(!harness.session()->english_mode);
+
+    harness.set_config_json(R"({"shift_toggles_language":true,"shift_space_toggles_width":true})");
+    harness.type("su3");
+    RAWKEY_ASSERT(harness.preedit() == "你");
+    RAWKEY_ASSERT(!harness.key_accepted(left));
+    RAWKEY_ASSERT(harness.preedit() == "你");
+    RAWKEY_ASSERT(!harness.key_accepted(left.released()));
+    RAWKEY_ASSERT(harness.session()->english_mode);
+    RAWKEY_ASSERT(harness.preedit().empty());
+    RAWKEY_ASSERT(harness.last_commit() == "你");
+    RAWKEY_ASSERT(!harness.key_accepted("a"));
+
+    harness.key(left);
+    RAWKEY_ASSERT(harness.key_accepted("Shift+space"));
+    harness.key(left.released());
+    RAWKEY_ASSERT(harness.session()->english_mode);
+    harness.expect_direct_commit("ａ", Key("a"));
+    harness.expect_direct_commit("Ａ", Key("Shift+a"));
+    harness.expect_direct_commit("１", Key("KP_1"));
+    harness.expect_direct_commit("！", Key("Shift+1"));
+    harness.expect_direct_commit("　", Key("Space"));
+
+    for (const auto* key : {"Ctrl+c", "Ctrl+v", "Alt+a", "Left", "BackSpace"}) {
+        RAWKEY_ASSERT(!harness.key_accepted(key));
+    }
+    harness.key(left);
+    RAWKEY_ASSERT(!harness.key_accepted("Shift+Left"));
+    harness.key(left.released());
+    RAWKEY_ASSERT(harness.session()->english_mode);
+    harness.key(left);
+    harness.key(right);
+    harness.key(left.released());
+    harness.key(right.released());
+    RAWKEY_ASSERT(harness.session()->english_mode);
+
+    harness.key(right);
+    harness.key(right.released());
+    RAWKEY_ASSERT(!harness.session()->english_mode);
+    harness.type("su3");
+    harness.expect_commit("你");
+    RAWKEY_ASSERT(harness.session()->full_width);
+}
+
+RAWKEY_SUITE("holding Shift past the tap timeout keeps the language", shift_tap_timeout) {
+    HarnessOptions options;
+    options.config.shift_toggles_language = true;
+    Harness harness(options);
+    const Key shift(llavon::ime::keysym::ShiftLeft);
+    harness.key(shift);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    harness.key(shift.released());
+    RAWKEY_ASSERT(!harness.session()->english_mode);
+    harness.key(shift);
+    harness.key(shift.released());
+    RAWKEY_ASSERT(harness.session()->english_mode);
+}
+
+RAWKEY_SUITE("shift tap allows private Chinese composition", shift_tap_sensitive_chinese) {
+    HarnessOptions options;
+    options.config.shift_toggles_language = true;
+    int samples = 0;
+    options.on_training_commit = [&](const auto&, std::u16string_view) { ++samples; };
+    Harness harness(options);
+    harness.host().set_sensitive(true);
+    harness.type("su3");
+    RAWKEY_ASSERT(harness.preedit() == "你");
+    harness.expect_commit("你");
+    RAWKEY_ASSERT(harness.last_commit() == "你");
+    RAWKEY_ASSERT(samples == 0);
+}
+
+RAWKEY_SUITE("shift tap follows input context and sensitive fields bypass conversion", shift_tap_context) {
+    const Key shift(llavon::ime::keysym::ShiftLeft);
+    Harness harness;
+    harness.set_config_json(R"({"shift_toggles_language":true,"shift_space_toggles_width":true})");
+    harness.key(shift);
+    harness.key(shift.released());
+    harness.key("Shift+Space");
+    harness.host().set_sensitive(true);
+    RAWKEY_ASSERT(!harness.key_accepted("a"));
+    RAWKEY_ASSERT(!harness.key_accepted("Shift+Space"));
+    harness.key(shift);
+    harness.key(shift.released());
+    RAWKEY_ASSERT(harness.session()->english_mode && harness.session()->full_width);
+    harness.host().set_sensitive(false);
+
+    harness.use_context(2);
+    RAWKEY_ASSERT(!harness.session()->english_mode && !harness.session()->full_width);
+    harness.use_context(1);
+    RAWKEY_ASSERT(harness.session()->english_mode && harness.session()->full_width);
+    harness.key(shift);
+    harness.focus_out();
+    harness.activate();
+    harness.key(shift.released());
+    RAWKEY_ASSERT(harness.session()->english_mode);
+    harness.set_config_json(R"({"shift_space_toggles_width":true})");
+    RAWKEY_ASSERT(!harness.session()->english_mode && harness.session()->full_width);
 }

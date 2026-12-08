@@ -61,6 +61,12 @@ public:
         return copy;
     }
 
+    Key released() const {
+        Key copy = *this;
+        copy.key_.release = true;
+        return copy;
+    }
+
     const InputKey& input_key() const { return key_; }
 
 private:

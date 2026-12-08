@@ -81,6 +81,10 @@ public:
     // Routes one key, including releases: the engine decides whether the key
     // is consumed. Returns true when the host must consume the event.
     bool key_event(ContextId context, const InputKey& key);
+    // Observes Shift taps before a host's own input-method shortcuts. A true
+    // result reserves this modifier event for Llavon and leaves it deliverable
+    // to the application as a modifier.
+    bool handle_language_switch_key(ContextId context, const InputKey& key);
     void select_candidate(ContextId context, int index);
     void select_symbol(ContextId context, int index, std::uint64_t epoch);
     // Page control on the panel itself (arrows, scroll wheel); the engine owns

@@ -181,6 +181,41 @@ RAWKEY_SUITE("apple punctuation style", apple_punctuation_style) {
     }
 }
 
+RAWKEY_SUITE("Microsoft punctuation uses Ctrl for Chinese marks", microsoft_punctuation) {
+    for (bool smart : {false, true}) {
+        HarnessOptions options;
+        options.config.smart_english = smart;
+        options.config.shift_space_toggles_width = true;
+        Harness harness(options);
+        harness.set_config("PunctuationStyle", "微軟注音");
+        RAWKEY_ASSERT(!harness.key_accepted("Shift+."));
+        RAWKEY_ASSERT(!harness.key_accepted("["));
+        RAWKEY_ASSERT(!harness.key_accepted("Ctrl+/"));
+        RAWKEY_ASSERT(!harness.key_accepted("Ctrl+c"));
+
+        for (bool wide : {false, true}) {
+            if (wide) {
+                RAWKEY_ASSERT(harness.key_accepted("Shift+space"));
+                harness.expect_direct_commit("＞", Key("Shift+."));
+            }
+            harness.type("su3");
+            harness.key("Shift+,");
+            harness.key("Shift+.");
+            harness.key("[");
+            harness.key("]");
+            harness.key("Return");
+            RAWKEY_ASSERT(harness.last_commit() == (wide ? "你＜＞［］" : "你<>[]"));
+
+            harness.type("su3");
+            for (const auto* key : {"Ctrl+,", "Ctrl+.", "Ctrl+[", "Ctrl+]", "Ctrl+Shift+[", "Ctrl+Shift+]"}) {
+                harness.key(key);
+            }
+            harness.key("Return");
+            RAWKEY_ASSERT(harness.last_commit() == "你，。「」『』");
+        }
+    }
+}
+
 RAWKEY_SUITE("apple punctuation style in smart mixed input", apple_punctuation_smart) {
     {
         // After Chinese the quote keys type alternating quotes; the decoder's
