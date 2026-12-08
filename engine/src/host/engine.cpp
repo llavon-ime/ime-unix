@@ -214,9 +214,17 @@ bool Engine::handle_language_switch_key(ContextId context, const InputKey& key) 
     auto& session = find_or_create(context);
     if (!key.release) {
         // Pressing both Shift keys counts as a chord, just like Shift+letter.
-        if (session.pending_shift_tap == 0) session.pending_shift_tap = key.sym;
-        else if (session.pending_shift_tap != key.sym) session.pending_shift_tap = 0;
+        if (session.pending_shift_tap == 0) {
+            session.pending_shift_tap = key.sym;
+            session.shift_pressed_at = std::chrono::steady_clock::now();
+        } else if (session.pending_shift_tap != key.sym) {
+            session.pending_shift_tap = 0;
+        }
     } else if (std::exchange(session.pending_shift_tap, 0) == key.sym) {
+        const auto timeout = host_.modifier_only_key_timeout();
+        if (timeout.count() >= 0 && std::chrono::steady_clock::now() - session.shift_pressed_at > timeout) {
+            return true;
+        }
         session.english_mode = !session.english_mode;
         // Keep visible text as when leaving a field. Discard an unfinished
         // reading and leave the separate width setting alone.
@@ -227,12 +235,12 @@ bool Engine::handle_language_switch_key(ContextId context, const InputKey& key) 
 
 bool Engine::key_event(ContextId context, const InputKey& key) {
     if (handle_language_switch_key(context, key) || key.release) return false;
-    if (config_.shift_toggles_language && host_.is_sensitive(context)) return false;
+    auto& session = find_or_create(context);
+    if (session.english_mode && host_.is_sensitive(context)) return false;
     // An immediate Backspace withdraws the commit the user is correcting; any
     // other key means the correction window is over.
     if (key.sym == keysym::BackSpace) withdraw_recent_commit(context);
     else recent_commit_.reset();
-    auto& session = find_or_create(context);
     const auto normalized_key = normalize_key(key);
     const bool shift_space = normalized_key.is_shift_space();
     const bool width_toggle = config_.shift_space_toggles_width && normalized_key.is_plain_shift_space();

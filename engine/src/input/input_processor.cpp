@@ -415,8 +415,8 @@ void InputProcessor::process_impl(const InputKey& key) {
         return;
     }
 
-    const auto chewing_punctuation =
-        chewing_punctuation_for_key(key, layout, punctuation_style_from_config(config_->punctuation_style));
+    const auto style = punctuation_style_from_config(config_->punctuation_style);
+    const auto chewing_punctuation = chewing_punctuation_for_key(key, layout, style);
     const bool punctuation_is_bopomofo = !key.has_blocking_modifier() &&
         lookup_bopomofo_key(raw_symbol, layout, false).has_value();
     const auto punctuation = punctuation_is_bopomofo ? std::nullopt : chewing_punctuation;
@@ -650,10 +650,16 @@ void InputProcessor::process_impl(const InputKey& key) {
     }
 
     if (punctuation) {
-        if (!session_->buffer.has_unfinished_reading()) {
-            const auto mark = config_->shift_space_toggles_width && !key.has(InputKeyState::Ctrl)
-                ? raw_symbol : session_->quotes.take(*punctuation);
-            (void)session_->buffer.add_literal(mark);
+        const bool literal = style == PunctuationStyle::Microsoft && *punctuation == raw_symbol;
+        if (literal && session_->buffer.empty()) {
+            if (session_->full_width) {
+                commit_text(std::u16string(1, static_cast<char16_t>(raw_symbol)));
+                consume();
+            }
+            return;
+        }
+        if (literal || !session_->buffer.has_unfinished_reading()) {
+            (void)session_->buffer.add_literal(session_->quotes.take(*punctuation));
             (void)transition_to(InputStateKind::Inputting);
             redraw();
         }

@@ -242,7 +242,7 @@ static bool test_config_presets() {
     ok = ok && config.esc_commits_composition && !config.esc_clears_entire_buffer;
     ok = ok && !config.space_selects_candidate && config.caps_lock_inputs_bopomofo;
     ok = ok && config.shift_letter_keys == "directly_output_uppercase";
-    ok = ok && config.punctuation_style == "chewing";
+    ok = ok && config.punctuation_style == "microsoft";
     ok = ok && apply_config_preset(config, "apple");
     ok = ok && config.tone_key_overwrites_previous && config.keep_invalid_reading;
     ok = ok && config.shift_backspace_removes_tone && config.punctuation_style == "apple";

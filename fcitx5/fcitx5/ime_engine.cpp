@@ -11,6 +11,7 @@
 #include <fcitx/addonfactory.h>
 #include <fcitx/addonmanager.h>
 #include <fcitx/event.h>
+#include <fcitx/globalconfig.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextmanager.h>
 #include <fcitx/inputpanel.h>
@@ -621,6 +622,11 @@ bool ImeEngine::is_sensitive(ContextId context) {
     auto* input_context_ptr = input_context(context);
     if (input_context_ptr == nullptr) return true;
     return input_context_ptr->capabilityFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive);
+}
+
+std::chrono::milliseconds ImeEngine::modifier_only_key_timeout() const {
+    if (!instance_) return Host::modifier_only_key_timeout();
+    return std::chrono::milliseconds(instance_->globalConfig().modifierOnlyKeyTimeout());
 }
 
 std::string ImeEngine::program(ContextId context) {

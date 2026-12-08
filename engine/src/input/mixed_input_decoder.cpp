@@ -128,7 +128,7 @@ std::optional<char16_t> sentence_punctuation(char16_t key, BopomofoKeyboardLayou
     if (std::u16string_view(u"<>':\"!?[]{}()").find(key) == std::u16string_view::npos) return std::nullopt;
     if (lookup_bopomofo_key(key, layout, false)) return std::nullopt;
     const auto mapped = punctuation_for_ascii(key, style);
-    if (!mapped || *mapped > 0xFFFF) return std::nullopt;
+    if (!mapped || *mapped == key || *mapped > 0xFFFF) return std::nullopt;
     return static_cast<char16_t>(*mapped);
 }
 

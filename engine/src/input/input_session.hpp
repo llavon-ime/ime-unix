@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -92,6 +93,7 @@ struct InputSession {
     bool full_width = false;
     bool english_mode = false;
     char32_t pending_shift_tap = 0;
+    std::chrono::steady_clock::time_point shift_pressed_at{};
 
     // Convert at output so raw keys and the decoder's input stay editable.
     static constexpr char32_t to_full_width(char32_t ch) noexcept {

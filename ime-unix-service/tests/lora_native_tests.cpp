@@ -973,6 +973,12 @@ void NativeTests::settingsPresets() {
     QVERIFY(!tone->isChecked());
     saved = store.load();
     QCOMPARE(saved.value("select_phrase").toString(), QStringLiteral("after_cursor"));
+    auto* punctuation = page.findChild<QComboBox*>("setting_punctuation_style"); QVERIFY(punctuation);
+    QCOMPARE(punctuation->currentData().toString(), QStringLiteral("microsoft"));
+    QCOMPARE(saved.value("punctuation_style").toString(), QStringLiteral("microsoft"));
+    punctuation->setCurrentIndex(punctuation->findData(QStringLiteral("chewing")));
+    QCOMPARE(store.load().value("punctuation_style").toString(), QStringLiteral("chewing"));
+    QCOMPARE(preset->currentData().toString(), QStringLiteral("custom"));
     QVERIFY(saved.value("esc_commits_composition").toBool());
     QVERIFY(saved.value("caps_lock_inputs_bopomofo").toBool());
     QCOMPARE(saved.value("keyboard_layout").toString(), QStringLiteral("ibm"));

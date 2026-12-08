@@ -139,7 +139,7 @@ const std::vector<ConfigField>& config_fields() {
                       "輸入行為", &Config::shift_backspace_removes_tone),
         choice_field("punctuation_style", "PunctuationStyle", "標點符號樣式", "輸入行為",
                      &Config::punctuation_style,
-                     {{"chewing", "新酷音", {}}, {"apple", "蘋果注音", {"macos"}}}),
+                     {{"chewing", "新酷音", {}}, {"apple", "蘋果注音", {"macos"}}, {"microsoft", "微軟注音", {}}}),
         boolean_field("smart_english", "SmartEnglish", "智慧型中英文", "輸入行為", &Config::smart_english),
         boolean_field("prefer_non_pronoun_variants", "PreferNonPronounVariants", "關閉 她 / 它 / 牠", "輸入行為",
                       &Config::prefer_non_pronoun_variants),
@@ -266,13 +266,14 @@ const std::vector<ConfigPreset>& config_presets() {
     // (issue 753) and vChewing, plus behavior verified on a Mac.
     static const std::vector<ConfigPreset> presets = {
         {"llavon", "拉風預設", "空白鍵選字、每頁 10 個候選字、大寫鎖定時仍輸入注音。", {}},
-        {"microsoft", "微軟注音", "接近 Windows 微軟注音：直式候選窗、選游標後的字、大寫鎖定時仍輸入注音。",
+        {"microsoft", "微軟注音", "接近 Windows 微軟注音，使用直式候選窗、選游標後的字，大寫鎖定時仍輸入注音。Ctrl + . 輸入句號，Shift + . 輸入大於號。",
          {
              {"selection_key_count", 9},
              {"candidate_page_size", 9},
              {"candidate_layout", "vertical"s},
              {"space_selects_candidate", false},
              {"select_phrase", "after_cursor"s},
+             {"punctuation_style", "microsoft"s},
              {"esc_commits_composition", true},
              {"caps_lock_inputs_bopomofo", true},
              {"shift_letter_keys", "directly_output_uppercase"s},

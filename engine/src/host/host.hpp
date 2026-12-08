@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -50,6 +51,11 @@ public:
     // Whether the context is a password or otherwise sensitive field where the
     // prediction context must not be read or sent. Main thread only.
     virtual bool is_sensitive(ContextId context) = 0;
+
+    // Maximum duration of a Shift tap. A negative timeout allows any duration.
+    virtual std::chrono::milliseconds modifier_only_key_timeout() const {
+        return std::chrono::milliseconds(250);
+    }
 
     // Memory probe support (the last-resort context source): the host names
     // the processes of the focused client, the probe only reads them. Hosts
