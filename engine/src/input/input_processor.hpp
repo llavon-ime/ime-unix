@@ -29,6 +29,9 @@ struct CandidateKeyConfig {
     std::string_view selection_keys;
     // When true, Tab moves the candidate cursor instead of expanding the page.
     bool tab_moves_cursor = false;
+    // When true, Right expands the page instead of turning it (Microsoft
+    // Bopomofo); Left collapses an expanded page before it pages again.
+    bool right_expands = false;
 };
 
 // What the caller must do after a key was routed while the candidate list is

@@ -124,6 +124,9 @@ const std::vector<ConfigField>& config_fields() {
                      &Config::candidate_tab_action,
                      {{"expand", "展開候選頁", {}},
                       {"next_candidate", "切換下一個候選", {"next", "cycle"}}}),
+        choice_field("candidate_right_action", "CandidateRightAction", "候選字窗方向鍵右", "輸入行為",
+                     &Config::candidate_right_action,
+                     {{"next_page", "下一頁", {}}, {"expand", "展開候選頁", {}}}),
         boolean_field("move_cursor_after_selection", "MoveCursorAfterSelection", "選字後移動游標", "輸入行為",
                       &Config::move_cursor_after_selection),
         boolean_field("caps_lock_inputs_bopomofo", "CapsLockInputsBopomofo", "大寫鎖定時仍輸入注音", "輸入行為",
@@ -267,7 +270,7 @@ const std::vector<ConfigPreset>& config_presets() {
     // (issue 753) and vChewing, plus behavior verified on a Mac.
     static const std::vector<ConfigPreset> presets = {
         {"llavon", "拉風預設", "空白鍵選字、每頁 10 個候選字、大寫鎖定時仍輸入注音。", {}},
-        {"microsoft", "微軟注音", "接近 Windows 微軟注音，使用直式候選窗、選游標後的字，大寫鎖定時仍輸入注音。Ctrl + . 輸入句號，Shift + . 輸入大於號。",
+        {"microsoft", "微軟注音", "接近 Windows 微軟注音，使用直式候選窗、選游標後的字，大寫鎖定時仍輸入注音，方向鍵右展開候選窗。Ctrl + . 輸入句號，Shift + . 輸入大於號。",
          {
              {"selection_key_count", 9},
              {"candidate_page_size", 9},
@@ -275,6 +278,7 @@ const std::vector<ConfigPreset>& config_presets() {
              {"space_selects_candidate", false},
              {"select_phrase", "after_cursor"s},
              {"punctuation_style", "microsoft"s},
+             {"candidate_right_action", "expand"s},
              {"esc_commits_composition", true},
              {"caps_lock_inputs_bopomofo", true},
              {"shift_letter_keys", "directly_output_uppercase"s},
@@ -318,6 +322,7 @@ const std::vector<std::string>& config_preset_field_keys() {
         "select_phrase",
         "shift_letter_keys",
         "space_selects_candidate",
+        "candidate_right_action",
         "move_cursor_after_selection",
         "caps_lock_inputs_bopomofo",
         "esc_clears_entire_buffer",

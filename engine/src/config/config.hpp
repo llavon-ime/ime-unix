@@ -28,6 +28,9 @@ struct Config {
     // Tab in the candidate list: expand the whole page (default) or move to
     // the next candidate.
     std::string candidate_tab_action = "expand";
+    // Right in the candidate list: turn to the next page (default) or expand
+    // the whole page like Microsoft Bopomofo; Left then collapses it again.
+    std::string candidate_right_action = "next_page";
     bool space_selects_candidate = true;
     bool shift_space_toggles_width = false;
     bool shift_toggles_language = false;

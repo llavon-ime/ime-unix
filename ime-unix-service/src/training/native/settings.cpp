@@ -66,6 +66,7 @@ QString settingHelp(const QString& key) {
         {"selection_key_count", QStringLiteral("選字鍵中實際使用的按鍵數。")},
         {"candidate_page_size", QStringLiteral("候選窗每頁顯示的候選字數量。")},
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
+        {"candidate_right_action", QStringLiteral("展開候選頁：像微軟注音一樣，按方向鍵右把候選字一次列出，方向鍵左收回。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
         {"shift_space_toggles_width", QStringLiteral("切換英數、空白與一般標點的字寬。關閉時，Shift + 空白鍵送出組字並加上空白。")},

@@ -140,6 +140,52 @@ RAWKEY_SUITE("candidate navigation tests", engine_test_candidate_navigation_test
         RAWKEY_ASSERT(tab_next.cursor_index() == 0);
         tab_next.expect_commit(tab_next.candidate(0));
 
+        // CandidateRightAction=expand (Microsoft Bopomofo): Right expands the
+        // list around the cursor instead of turning the page, a second Right
+        // keeps it expanded, and Left collapses it before paging again.
+        Harness right_expand;
+        right_expand.set_config("CandidatePageSize", "3");
+        right_expand.set_config("CandidateRightAction", "expand");
+        right_expand.type("su3");
+        right_expand.key(Key(" "));
+        RAWKEY_ASSERT(right_expand.candidate_count() == 3);
+        const std::string right_first = right_expand.candidate(0);
+        right_expand.key(Key("Down"));
+        right_expand.key(Key("Right"));
+        RAWKEY_ASSERT(right_expand.render_page() == 0);
+        const size_t expanded_count = right_expand.candidate_count();
+        RAWKEY_ASSERT(expanded_count > 3);
+        RAWKEY_ASSERT(right_expand.render_page_size() == static_cast<int>(expanded_count));
+        RAWKEY_ASSERT(right_expand.cursor_index() == 1);
+        right_expand.key(Key("Right"));
+        RAWKEY_ASSERT(right_expand.candidate_count() == expanded_count);
+        RAWKEY_ASSERT(right_expand.cursor_index() == 1);
+        // Expanded rows past the selection keys are reachable by cursor.
+        right_expand.key(Key("End"));
+        RAWKEY_ASSERT(right_expand.cursor_index() == static_cast<int>(expanded_count) - 1);
+        const std::string last = right_expand.candidate(expanded_count - 1);
+        right_expand.key(Key("Left"));
+        RAWKEY_ASSERT(right_expand.candidate_count() <= 3);
+        RAWKEY_ASSERT(right_expand.render_page() > 0);
+        RAWKEY_ASSERT(right_expand.candidate(static_cast<size_t>(right_expand.cursor_index())) == last);
+        right_expand.key(Key("Home"));
+        RAWKEY_ASSERT(right_expand.candidate(0) == right_first);
+        right_expand.key(Key("Right"));
+        right_expand.key(Key("Return"));
+        RAWKEY_ASSERT(!right_expand.has_candidates());
+        RAWKEY_ASSERT(right_expand.preedit() == right_first);
+        right_expand.expect_commit(right_first);
+
+        // The default keeps Right as next page.
+        Harness right_page;
+        right_page.set_config("CandidatePageSize", "3");
+        right_page.type("su3");
+        right_page.key(Key(" "));
+        right_page.key(Key("Right"));
+        RAWKEY_ASSERT(right_page.render_page() == 1);
+        RAWKEY_ASSERT(right_page.candidate_count() == 3);
+        right_page.expect_commit(right_page.candidate(0));
+
         // A digit selects the candidate at that index.
         Harness digit;
         digit.type("su3");

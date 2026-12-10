@@ -243,6 +243,7 @@ static bool test_config_presets() {
     ok = ok && !config.space_selects_candidate && config.caps_lock_inputs_bopomofo;
     ok = ok && config.shift_letter_keys == "directly_output_uppercase";
     ok = ok && config.punctuation_style == "microsoft";
+    ok = ok && config.candidate_right_action == "expand";
     ok = ok && apply_config_preset(config, "apple");
     ok = ok && config.tone_key_overwrites_previous && config.keep_invalid_reading;
     ok = ok && config.shift_backspace_removes_tone && config.punctuation_style == "apple";
@@ -293,6 +294,7 @@ int run_config_tests() {
     ok = ok && cfg.candidate_page_size == 10;
     ok = ok && cfg.candidate_layout == "not_set";
     ok = ok && cfg.candidate_tab_action == "expand";
+    ok = ok && cfg.candidate_right_action == "next_page";
     ok = ok && cfg.space_selects_candidate;
     ok = ok && cfg.select_phrase == "before_cursor";
     ok = ok && !cfg.move_cursor_after_selection;
@@ -313,6 +315,7 @@ int run_config_tests() {
     ok = ok && roundtrip.idle_timeout_seconds == cfg.idle_timeout_seconds;
     ok = ok && roundtrip.selection_keys == cfg.selection_keys;
     ok = ok && roundtrip.candidate_tab_action == cfg.candidate_tab_action;
+    ok = ok && roundtrip.candidate_right_action == cfg.candidate_right_action;
     ok = ok && roundtrip.tone_key_overwrites_previous == cfg.tone_key_overwrites_previous;
     ok = ok && roundtrip.keep_invalid_reading == cfg.keep_invalid_reading;
     ok = ok && roundtrip.punctuation_style == cfg.punctuation_style;
@@ -377,6 +380,7 @@ int run_config_tests() {
                << "CandidatePageSize=5\n"
                << "CandidateLayout=Horizontal\n"
                << "CandidateTabAction=next_candidate\n"
+               << "CandidateRightAction=expand\n"
                << "ChooseCandidateUsingSpace=False\n"
                << "SelectPhrase=after_cursor\n"
                << "MoveCursorAfterSelection=True\n"
@@ -402,6 +406,7 @@ int run_config_tests() {
     ok = ok && loaded.candidate_page_size == 5;
     ok = ok && loaded.candidate_layout == "horizontal";
     ok = ok && loaded.candidate_tab_action == "next_candidate";
+    ok = ok && loaded.candidate_right_action == "expand";
     ok = ok && !loaded.space_selects_candidate;
     ok = ok && loaded.select_phrase == "after_cursor";
     ok = ok && loaded.move_cursor_after_selection;
@@ -441,6 +446,7 @@ int run_config_tests() {
                << "SelectionKeys=左手鍵\n"
                << "CandidateLayout=垂直\n"
                << "CandidateTabAction=切換下一個候選\n"
+               << "CandidateRightAction=展開候選頁\n"
                << "SelectPhrase=游標後\n"
                << "CapsLockInputsBopomofo=True\n";
     }
@@ -449,6 +455,7 @@ int run_config_tests() {
     ok = ok && chinese_loaded.selection_keys == "asdfzxcvb";
     ok = ok && chinese_loaded.candidate_layout == "vertical";
     ok = ok && chinese_loaded.candidate_tab_action == "next_candidate";
+    ok = ok && chinese_loaded.candidate_right_action == "expand";
     ok = ok && chinese_loaded.select_phrase == "after_cursor";
     ok = ok && chinese_loaded.caps_lock_inputs_bopomofo;
 
@@ -525,7 +532,7 @@ int run_config_tests() {
     }
 
     const auto invalid = llavon::ime::config_from_json(nlohmann::json::parse(
-        R"({"model_path":"/tmp/valid.gguf","keyboard_layout":"diagonal","selection_keys":"bad","selection_key_count":99,"candidate_page_size":0,"candidate_layout":"diagonal","candidate_tab_action":"diagonal","space_selects_candidate":"yes","select_phrase":"near_cursor","move_cursor_after_selection":true,"shift_letter_keys":"diagonal"})"));
+        R"({"model_path":"/tmp/valid.gguf","keyboard_layout":"diagonal","selection_keys":"bad","selection_key_count":99,"candidate_page_size":0,"candidate_layout":"diagonal","candidate_tab_action":"diagonal","candidate_right_action":"diagonal","space_selects_candidate":"yes","select_phrase":"near_cursor","move_cursor_after_selection":true,"shift_letter_keys":"diagonal"})"));
     ok = ok && invalid.model_path == "/tmp/valid.gguf";
     ok = ok && invalid.keyboard_layout == llavon::ime::default_config().keyboard_layout;
     ok = ok && invalid.selection_keys == llavon::ime::default_config().selection_keys;
@@ -533,6 +540,7 @@ int run_config_tests() {
     ok = ok && invalid.candidate_page_size == llavon::ime::default_config().candidate_page_size;
     ok = ok && invalid.candidate_layout == llavon::ime::default_config().candidate_layout;
     ok = ok && invalid.candidate_tab_action == llavon::ime::default_config().candidate_tab_action;
+    ok = ok && invalid.candidate_right_action == llavon::ime::default_config().candidate_right_action;
     ok = ok && invalid.space_selects_candidate == llavon::ime::default_config().space_selects_candidate;
     ok = ok && invalid.select_phrase == llavon::ime::default_config().select_phrase;
     ok = ok && invalid.move_cursor_after_selection;

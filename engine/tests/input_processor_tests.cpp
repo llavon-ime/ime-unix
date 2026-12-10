@@ -105,6 +105,27 @@ int run_input_processor_tests() {
     ok = ok && handle_candidate_key(key(kRight), defaults, single_page, 5, false, false).action ==
                    CandidateKeyAction::Redraw;
 
+    // CandidateRightAction=expand: Right expands the page around the cursor
+    // and stays put once expanded; Left collapses back to the cursor's page
+    // before it pages again.
+    CandidateKeyConfig right_expand;
+    right_expand.right_expands = true;
+    CandidateView expand_view;
+    expand_view.cursor = 13;
+    expand_view.page = 1;
+    ok = ok && handle_candidate_key(key(kRight), right_expand, expand_view, 25, false, false).action ==
+                   CandidateKeyAction::Redraw &&
+         expand_view.expanded && expand_view.page == 0 && expand_view.cursor == 13;
+    ok = ok && handle_candidate_key(key(kRight), right_expand, expand_view, 25, false, false).action ==
+                   CandidateKeyAction::Handled &&
+         expand_view.expanded && expand_view.cursor == 13;
+    ok = ok && handle_candidate_key(key(kLeft), right_expand, expand_view, 25, false, false).action ==
+                   CandidateKeyAction::Redraw &&
+         !expand_view.expanded && expand_view.page == 1 && expand_view.cursor == 13;
+    ok = ok && handle_candidate_key(key(kLeft), right_expand, expand_view, 25, false, false).action ==
+                   CandidateKeyAction::Redraw &&
+         !expand_view.expanded && expand_view.page == 0 && expand_view.cursor == 3;
+
     // Home/End clamp to the list ends and consume without redraw once there.
     view.reset();
     ok = ok && handle_candidate_key(key(kEnd), defaults, view, 25, false, false).action ==

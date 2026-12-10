@@ -49,11 +49,23 @@ CandidateKeyOutcome handle_candidate_key(const InputKey& key, const CandidateKey
             }
             break;
         case keysym::Left:
+            if (config.right_expands && view.expanded) {
+                view.expanded = false;
+                view.clamp(config.page_size, candidate_count);
+                return {CandidateKeyAction::Redraw, 0};
+            }
             if (!view.page_by(-1, true, config.page_size, candidate_count)) {
                 return {CandidateKeyAction::Redraw, 0};
             }
             return {CandidateKeyAction::Redraw, 0};
         case keysym::Right:
+            if (config.right_expands) {
+                // The cursor stays on its candidate and the page follows it.
+                if (view.expanded) return {CandidateKeyAction::Handled, 0};
+                view.expanded = true;
+                view.clamp(config.page_size, candidate_count);
+                return {CandidateKeyAction::Redraw, 0};
+            }
             if (!view.page_by(1, true, config.page_size, candidate_count)) {
                 return {CandidateKeyAction::Redraw, 0};
             }
@@ -920,6 +932,7 @@ CandidateKeyConfig InputProcessor::candidate_key_config() const {
         .caps_lock_inputs_bopomofo = config_->caps_lock_inputs_bopomofo,
         .selection_keys = config_->selection_keys,
         .tab_moves_cursor = config_->candidate_tab_action == "next_candidate",
+        .right_expands = config_->candidate_right_action == "expand",
     };
 }
 

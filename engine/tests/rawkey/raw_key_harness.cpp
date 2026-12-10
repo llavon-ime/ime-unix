@@ -404,6 +404,8 @@ void Harness::set_config(std::string_view path, std::string_view value) {
         updated.candidate_page_size = std::stoi(std::string(value));
     } else if (path == "CandidateTabAction") {
         updated.candidate_tab_action = value == "next_candidate" || value == "next" ? "next_candidate" : "expand";
+    } else if (path == "CandidateRightAction") {
+        updated.candidate_right_action = value == "expand" ? "expand" : "next_page";
     } else if (path == "SelectPhrase") {
         updated.select_phrase = std::string(value);
     } else if (path == "SelectionKeys") {
