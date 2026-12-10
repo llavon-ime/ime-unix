@@ -275,3 +275,62 @@ RAWKEY_SUITE("panel page controls keep selection keys on the shown page", panel_
     RAWKEY_ASSERT(!idle.has_candidates());
     RAWKEY_ASSERT(idle.preedit() == "你");
 }
+
+// SpaceInputsSpace: Space after complete characters types a space into the
+// composition instead of opening or choosing candidates. Space still
+// completes an unfinished reading as the first tone, and Down still opens
+// the list.
+RAWKEY_SUITE("space inputs space", space_inputs_space) {
+    {
+        Harness harness;
+        harness.set_config_json(R"({"space_inputs_space":true})");
+        harness.type("su3");
+        const std::string first = harness.preedit();
+        harness.key(Key(" "));
+        RAWKEY_ASSERT(!harness.has_candidates());
+        RAWKEY_ASSERT(harness.preedit() == first + " ");
+
+        // An unfinished reading takes Space as the first tone (ㄇㄚ → 媽).
+        harness.type("a8");
+        harness.key(Key(" "));
+        const std::string with_tone = harness.preedit();
+        RAWKEY_ASSERT(with_tone == first + " 媽");
+
+        // Down opens the list; Space closes it, keeps the choice, and types
+        // a space instead of choosing.
+        harness.key(Key("Down"));
+        RAWKEY_ASSERT(harness.has_candidates());
+        harness.key(Key("Down"));
+        const std::string highlighted = harness.candidate(static_cast<size_t>(harness.cursor_index()));
+        harness.key(Key(" "));
+        RAWKEY_ASSERT(!harness.has_candidates());
+        RAWKEY_ASSERT(harness.preedit() == with_tone + " ");
+        RAWKEY_ASSERT(harness.commits().empty());
+        RAWKEY_ASSERT(!highlighted.empty());
+        harness.expect_commit(with_tone + " ");
+    }
+    {
+        // Full-width output widens the typed space with the rest.
+        Harness harness;
+        harness.set_config_json(R"({"space_inputs_space":true,"shift_space_toggles_width":true})");
+        harness.key("Shift+space");
+        harness.type("su3");
+        const std::string first = harness.preedit();
+        harness.key(Key(" "));
+        RAWKEY_ASSERT(harness.preedit() == first + "　");
+        harness.expect_commit(first + "　");
+    }
+    {
+        // ChooseCandidateUsingSpace keeps no effect: Space never chooses.
+        Harness harness;
+        harness.set_config_json(R"({"space_inputs_space":true,"space_selects_candidate":true})");
+        harness.type("su3");
+        const std::string first = harness.preedit();
+        harness.key(Key("Down"));
+        harness.key(Key("Down"));
+        harness.key(Key(" "));
+        RAWKEY_ASSERT(!harness.has_candidates());
+        RAWKEY_ASSERT(harness.preedit() == first + " ");
+        harness.expect_commit(first + " ");
+    }
+}

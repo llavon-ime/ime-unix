@@ -66,6 +66,7 @@ QString settingHelp(const QString& key) {
         {"selection_key_count", QStringLiteral("選字鍵中實際使用的按鍵數。")},
         {"candidate_page_size", QStringLiteral("候選窗每頁顯示的候選字數量。")},
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
+        {"space_action", QStringLiteral("組好的字後面按空白鍵的作用。輸入空白時，用方向鍵下開啟候選窗；注音還沒打完時，空白鍵仍是一聲。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
         {"shift_space_toggles_width", QStringLiteral("切換英數、空白與一般標點的字寬。關閉時，Shift + 空白鍵送出組字並加上空白。")},
@@ -81,6 +82,14 @@ constexpr auto presetKey = "@preset";
 QString escapeValue(const QJsonObject& values) {
     if (values.value("esc_commits_composition").toBool()) return QStringLiteral("commit");
     return values.value("esc_clears_entire_buffer").toBool() ? QStringLiteral("clear_buffer") : QStringLiteral("clear_reading");
+}
+// Space has one behavior, stored as two host settings: whether it types a
+// space, and otherwise whether it also chooses in an open list.
+constexpr auto spaceKey = "space_action";
+bool spaceSetting(const QString& key) { return key == "space_selects_candidate" || key == "space_inputs_space"; }
+QString spaceValue(const QJsonObject& values) {
+    if (values.value("space_inputs_space").toBool()) return QStringLiteral("space");
+    return values.value("space_selects_candidate").toBool() ? QStringLiteral("select") : QStringLiteral("open");
 }
 bool runtimeSetting(const QString& key) {
     static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "inference_device", "idle_timeout_seconds"};
@@ -265,6 +274,12 @@ SettingsPage::SettingsPage(bool phrases, QWidget* parent, const QString& tablePa
                     fieldSections_.insert(escapeKey, "details");
                 }
                 fieldSections_.insert(key, "details");
+            } else if (spaceSetting(key)) {
+                if (!fieldSections_.contains(spaceKey)) {
+                    sectionFields_["details"].append(QJsonObject{{"key", spaceKey}, {"label", QStringLiteral("空白鍵")}, {"kind", "space"}});
+                    fieldSections_.insert(spaceKey, "details");
+                }
+                fieldSections_.insert(key, "details");
             } else if (std::ranges::any_of(common, [&key](const QJsonValue& entry) { return entry.toObject().value("key").toString() == key; })) {
                 for (int index = 0; index < common.size(); ++index)
                     if (common[index].toObject().value("key").toString() == key) common[index] = field;
@@ -345,6 +360,21 @@ void SettingsPage::buildSection(const QString& section) {
                 current_["esc_commits_composition"] = choice == "commit";
                 current_["esc_clears_entire_buffer"] = choice == "clear_buffer";
                 edited("esc_commits_composition", false);
+            });
+            input = combo;
+        } else if (kind == "space") {
+            auto* combo = new NativeComboBox;
+            combo->addItem(QStringLiteral("開啟候選窗並選字"), "select");
+            combo->addItem(QStringLiteral("只開啟候選窗"), "open");
+            combo->addItem(QStringLiteral("輸入空白"), "space");
+            connect(combo, &QComboBox::currentIndexChanged, this, [this, combo] {
+                if (loading_) return;
+                const auto choice = combo->currentData().toString();
+                current_["space_inputs_space"] = choice == "space";
+                // Typing a space leaves the choosing setting as it was, so
+                // the input habit still matches.
+                if (choice != "space") current_["space_selects_candidate"] = choice == "select";
+                edited("space_inputs_space", false);
             });
             input = combo;
         } else if (kind == "boolean") {
@@ -438,13 +468,16 @@ void SettingsPage::buildSection(const QString& section) {
     if (keys.contains(presetKey)) syncPreset();
 }
 
-void SettingsPage::fillField(const QString& key) {
+void SettingsPage::fillField(const QString& field) {
+    const auto key = spaceSetting(field) ? QString(spaceKey) : field;
     auto* input = fields_.value(key);
     if (!input || key == presetKey) return;
     const bool wasLoading = loading_; loading_ = true;
     const auto value = current_.value(key);
     if (key == escapeKey) {
         auto* combo = qobject_cast<QComboBox*>(input); combo->setCurrentIndex(combo->findData(escapeValue(current_)));
+    } else if (key == spaceKey) {
+        auto* combo = qobject_cast<QComboBox*>(input); combo->setCurrentIndex(combo->findData(spaceValue(current_)));
     } else if (auto* spin = qobject_cast<QSpinBox*>(input)) spin->setValue(value.toInt());
     else if (auto* toggle = qobject_cast<QCheckBox*>(input)) toggle->setChecked(value.toBool());
     else if (auto* combo = qobject_cast<QComboBox*>(input)) combo->setCurrentIndex(combo->findData(value.toVariant()));
@@ -458,7 +491,9 @@ void SettingsPage::fill() {
 }
 
 void SettingsPage::revealField(const QString& key) {
-    const auto target = key == "esc_clears_entire_buffer" || key == "esc_commits_composition" ? QString(escapeKey) : key;
+    const auto target = key == "esc_clears_entire_buffer" || key == "esc_commits_composition" ? QString(escapeKey)
+                        : spaceSetting(key)                                                      ? QString(spaceKey)
+                                                                                                 : key;
     const auto section = fieldSections_.value(target);
     if (section.isEmpty()) return;
     if (auto* toggle = sectionToggles_.value(section)) toggle->setChecked(true);

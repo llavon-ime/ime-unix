@@ -707,6 +707,17 @@ void InputProcessor::process_impl(const InputKey& key) {
         return;
     }
 
+    if (key.sym == U' ' && config_->space_inputs_space && !key.has_blocking_modifier() &&
+        !session_->buffer.empty() && !session_->buffer.has_unfinished_reading_before_caret()) {
+        // An open list closes as Escape would, keeping the current choice.
+        (void)session_->buffer.add_literal(U' ');
+        (void)transition_to(InputStateKind::Inputting);
+        mark_prediction_dirty();
+        redraw();
+        consume();
+        return;
+    }
+
     if (key.sym == U' ' && !session_->buffer.empty() && !session_->buffer.has_unfinished_reading_before_caret()) {
         const bool target_complete = current_candidate_target(*session_, *config_).has_value();
         const bool has_candidates = !available_candidates(*session_, *config_).empty();
@@ -915,7 +926,7 @@ bool InputProcessor::set_candidate_cursor(int index) {
 CandidateKeyConfig InputProcessor::candidate_key_config() const {
     return CandidateKeyConfig{
         .page_size = config_->candidate_page_size,
-        .space_selects_candidate = config_->space_selects_candidate,
+        .space_selects_candidate = config_->space_selects_candidate && !config_->space_inputs_space,
         .selection_key_count = config_->selection_key_count,
         .caps_lock_inputs_bopomofo = config_->caps_lock_inputs_bopomofo,
         .selection_keys = config_->selection_keys,

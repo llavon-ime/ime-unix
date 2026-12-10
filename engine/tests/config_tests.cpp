@@ -294,6 +294,7 @@ int run_config_tests() {
     ok = ok && cfg.candidate_layout == "not_set";
     ok = ok && cfg.candidate_tab_action == "expand";
     ok = ok && cfg.space_selects_candidate;
+    ok = ok && !cfg.space_inputs_space;
     ok = ok && cfg.select_phrase == "before_cursor";
     ok = ok && !cfg.move_cursor_after_selection;
     ok = ok && !cfg.esc_clears_entire_buffer;
@@ -378,6 +379,7 @@ int run_config_tests() {
                << "CandidateLayout=Horizontal\n"
                << "CandidateTabAction=next_candidate\n"
                << "ChooseCandidateUsingSpace=False\n"
+               << "SpaceInputsSpace=True\n"
                << "SelectPhrase=after_cursor\n"
                << "MoveCursorAfterSelection=True\n"
                << "EscKeyClearsEntireComposingBuffer=True\n"
@@ -403,6 +405,7 @@ int run_config_tests() {
     ok = ok && loaded.candidate_layout == "horizontal";
     ok = ok && loaded.candidate_tab_action == "next_candidate";
     ok = ok && !loaded.space_selects_candidate;
+    ok = ok && loaded.space_inputs_space;
     ok = ok && loaded.select_phrase == "after_cursor";
     ok = ok && loaded.move_cursor_after_selection;
     ok = ok && loaded.esc_clears_entire_buffer;
