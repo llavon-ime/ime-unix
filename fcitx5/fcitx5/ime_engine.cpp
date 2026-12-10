@@ -180,12 +180,17 @@ ServiceTransportOptions default_transport_options() {
     return options;
 }
 
-fcitx::KeyList selection_key_list(const std::vector<char32_t>& keys) {
+// CommonCandidateList keeps one label per selection key (at least 10) and the
+// panel asks for a label on every row of the page; a row without one throws
+// and aborts fcitx5. An expanded page has more rows than selection keys, so
+// pad with empty keys: those rows show no label and no key selects them.
+fcitx::KeyList selection_key_list(const std::vector<char32_t>& keys, int page_size) {
     fcitx::KeyList list;
-    list.reserve(keys.size());
+    list.reserve(std::max(keys.size(), static_cast<std::size_t>(std::max(page_size, 0))));
     for (const char32_t key : keys) {
         list.emplace_back(static_cast<fcitx::KeySym>(static_cast<unsigned char>(key)));
     }
+    while (std::cmp_less(list.size(), page_size)) list.emplace_back();
     return list;
 }
 
@@ -554,7 +559,7 @@ void ImeEngine::update_ui(ContextId context) {
     auto candidates =
         std::make_unique<EngineCandidateList>([this, id](int delta) { engine_->turn_candidate_page(id, delta); });
     candidates->setPageSize(state.page_size);
-    candidates->setSelectionKey(selection_key_list(state.selection_keys));
+    candidates->setSelectionKey(selection_key_list(state.selection_keys, state.page_size));
     candidates->setLayoutHint(candidate_layout_hint(state.layout_hint));
 
     const auto target = state.candidate_target;
