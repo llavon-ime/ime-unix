@@ -270,7 +270,7 @@ const std::vector<ConfigPreset>& config_presets() {
     // (issue 753) and vChewing, plus behavior verified on a Mac.
     static const std::vector<ConfigPreset> presets = {
         {"llavon", "拉風預設", "空白鍵選字、每頁 10 個候選字、大寫鎖定時仍輸入注音。", {}},
-        {"microsoft", "微軟注音", "接近 Windows 微軟注音，使用直式候選窗、選游標後的字，大寫鎖定時仍輸入注音，方向鍵右展開候選窗。Ctrl + . 輸入句號，Shift + . 輸入大於號。",
+        {"microsoft", "微軟注音", "接近 Windows 微軟注音，使用直式候選窗、選游標後的字，大寫鎖定時仍輸入注音，方向鍵右展開候選窗、Tab 切換下一個候選。Ctrl + . 輸入句號，Shift + . 輸入大於號。",
          {
              {"selection_key_count", 9},
              {"candidate_page_size", 9},
@@ -278,6 +278,7 @@ const std::vector<ConfigPreset>& config_presets() {
              {"space_selects_candidate", false},
              {"select_phrase", "after_cursor"s},
              {"punctuation_style", "microsoft"s},
+             {"candidate_tab_action", "next_candidate"s},
              {"candidate_right_action", "expand"s},
              {"esc_commits_composition", true},
              {"caps_lock_inputs_bopomofo", true},
@@ -322,6 +323,7 @@ const std::vector<std::string>& config_preset_field_keys() {
         "select_phrase",
         "shift_letter_keys",
         "space_selects_candidate",
+        "candidate_tab_action",
         "candidate_right_action",
         "move_cursor_after_selection",
         "caps_lock_inputs_bopomofo",

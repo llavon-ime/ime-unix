@@ -244,12 +244,14 @@ static bool test_config_presets() {
     ok = ok && config.shift_letter_keys == "directly_output_uppercase";
     ok = ok && config.punctuation_style == "microsoft";
     ok = ok && config.candidate_right_action == "expand";
+    ok = ok && config.candidate_tab_action == "next_candidate";
     ok = ok && apply_config_preset(config, "apple");
     ok = ok && config.tone_key_overwrites_previous && config.keep_invalid_reading;
     ok = ok && config.shift_backspace_removes_tone && config.punctuation_style == "apple";
     ok = ok && config.esc_commits_composition && !config.esc_clears_entire_buffer;
     ok = ok && config.candidate_layout == "vertical" && config.caps_lock_inputs_bopomofo;
     ok = ok && config.shift_letter_keys == "directly_output_uppercase";
+    ok = ok && config.candidate_tab_action == "expand" && config.candidate_right_action == "next_page";
     ok = ok && apply_config_preset(config, "mcbopomofo");
     ok = ok && !config.tone_key_overwrites_previous && !config.keep_invalid_reading;
     ok = ok && !config.esc_commits_composition && !config.caps_lock_inputs_bopomofo;

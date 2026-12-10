@@ -607,6 +607,7 @@ void NativeTests::unifiedSettings() {
     for (const auto item : SettingsStore::schema().value("fields").toArray()) {
         auto key = item.toObject().value("key").toString();
         if (key == "esc_clears_entire_buffer" || key == "esc_commits_composition") key = "escape_action";
+        if (key == "candidate_tab_action" || key == "candidate_right_action") key = "candidate_expand_key";
         QVERIFY2(window.findChild<QWidget*>("setting_" + key), qPrintable(key));
     }
     auto* model = widget<QLineEdit>(window, "setting_model_path");
@@ -958,6 +959,8 @@ void NativeTests::settingsPresets() {
     QVERIFY(tone->isChecked());
     auto* escape = page.findChild<QComboBox*>("setting_escape_action"); QVERIFY(escape);
     QCOMPARE(escape->currentData().toString(), QStringLiteral("commit"));
+    auto* expand = page.findChild<QComboBox*>("setting_candidate_expand_key"); QVERIFY(expand);
+    QCOMPARE(expand->currentData().toString(), QStringLiteral("tab"));
 
     // Re-applying the saved preset changes nothing.
     page.applyPreset(QStringLiteral("apple"));
@@ -982,6 +985,9 @@ void NativeTests::settingsPresets() {
     QVERIFY(saved.value("esc_commits_composition").toBool());
     QVERIFY(saved.value("caps_lock_inputs_bopomofo").toBool());
     QCOMPARE(saved.value("keyboard_layout").toString(), QStringLiteral("ibm"));
+    QCOMPARE(saved.value("candidate_right_action").toString(), QStringLiteral("expand"));
+    QCOMPARE(saved.value("candidate_tab_action").toString(), QStringLiteral("next_candidate"));
+    QCOMPARE(expand->currentData().toString(), QStringLiteral("right"));
 
     // The single Esc choice writes both host settings.
     escape->setCurrentIndex(escape->findData(QStringLiteral("clear_buffer")));
@@ -990,6 +996,21 @@ void NativeTests::settingsPresets() {
     escape->setCurrentIndex(escape->findData(QStringLiteral("clear_reading")));
     saved = store.load();
     QVERIFY(!saved.value("esc_clears_entire_buffer").toBool()); QVERIFY(!saved.value("esc_commits_composition").toBool());
+
+    // The single expand-key choice writes both host settings; only one key
+    // expands and Tab otherwise moves to the next candidate.
+    expand->setCurrentIndex(expand->findData(QStringLiteral("tab")));
+    saved = store.load();
+    QCOMPARE(saved.value("candidate_tab_action").toString(), QStringLiteral("expand"));
+    QCOMPARE(saved.value("candidate_right_action").toString(), QStringLiteral("next_page"));
+    expand->setCurrentIndex(expand->findData(QStringLiteral("none")));
+    saved = store.load();
+    QCOMPARE(saved.value("candidate_tab_action").toString(), QStringLiteral("next_candidate"));
+    QCOMPARE(saved.value("candidate_right_action").toString(), QStringLiteral("next_page"));
+    expand->setCurrentIndex(expand->findData(QStringLiteral("right")));
+    saved = store.load();
+    QCOMPARE(saved.value("candidate_tab_action").toString(), QStringLiteral("next_candidate"));
+    QCOMPARE(saved.value("candidate_right_action").toString(), QStringLiteral("expand"));
     QVERIFY(!page.isDirty());
 }
 

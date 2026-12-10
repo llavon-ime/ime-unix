@@ -66,7 +66,7 @@ QString settingHelp(const QString& key) {
         {"selection_key_count", QStringLiteral("選字鍵中實際使用的按鍵數。")},
         {"candidate_page_size", QStringLiteral("候選窗每頁顯示的候選字數量。")},
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
-        {"candidate_right_action", QStringLiteral("展開候選頁：像微軟注音一樣，按方向鍵右把候選字一次列出，方向鍵左收回。")},
+        {"candidate_expand_key", QStringLiteral("按這個鍵把候選字一次列出。選方向鍵右時像微軟注音，方向鍵左收回；Tab 沒有用來展開時，改為切換下一個候選。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
         {"shift_space_toggles_width", QStringLiteral("切換英數、空白與一般標點的字寬。關閉時，Shift + 空白鍵送出組字並加上空白。")},
@@ -82,6 +82,14 @@ constexpr auto presetKey = "@preset";
 QString escapeValue(const QJsonObject& values) {
     if (values.value("esc_commits_composition").toBool()) return QStringLiteral("commit");
     return values.value("esc_clears_entire_buffer").toBool() ? QStringLiteral("clear_buffer") : QStringLiteral("clear_reading");
+}
+// The key that expands the candidate list, stored as the Tab and Right
+// actions. Only one key expands: the other keeps its own job.
+constexpr auto expandKey = "candidate_expand_key";
+bool expandSetting(const QString& key) { return key == "candidate_tab_action" || key == "candidate_right_action"; }
+QString expandValue(const QJsonObject& values) {
+    if (values.value("candidate_right_action").toString() == "expand") return QStringLiteral("right");
+    return values.value("candidate_tab_action").toString() == "expand" ? QStringLiteral("tab") : QStringLiteral("none");
 }
 bool runtimeSetting(const QString& key) {
     static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "inference_device", "idle_timeout_seconds"};
@@ -266,6 +274,12 @@ SettingsPage::SettingsPage(bool phrases, QWidget* parent, const QString& tablePa
                     fieldSections_.insert(escapeKey, "details");
                 }
                 fieldSections_.insert(key, "details");
+            } else if (expandSetting(key)) {
+                if (!fieldSections_.contains(expandKey)) {
+                    sectionFields_["details"].append(QJsonObject{{"key", expandKey}, {"label", QStringLiteral("展開候選頁")}, {"kind", "expand_key"}});
+                    fieldSections_.insert(expandKey, "details");
+                }
+                fieldSections_.insert(key, "details");
             } else if (std::ranges::any_of(common, [&key](const QJsonValue& entry) { return entry.toObject().value("key").toString() == key; })) {
                 for (int index = 0; index < common.size(); ++index)
                     if (common[index].toObject().value("key").toString() == key) common[index] = field;
@@ -346,6 +360,19 @@ void SettingsPage::buildSection(const QString& section) {
                 current_["esc_commits_composition"] = choice == "commit";
                 current_["esc_clears_entire_buffer"] = choice == "clear_buffer";
                 edited("esc_commits_composition", false);
+            });
+            input = combo;
+        } else if (kind == "expand_key") {
+            auto* combo = new NativeComboBox;
+            combo->addItem(QStringLiteral("Tab"), "tab");
+            combo->addItem(QStringLiteral("方向鍵右"), "right");
+            combo->addItem(QStringLiteral("不展開"), "none");
+            connect(combo, &QComboBox::currentIndexChanged, this, [this, combo] {
+                if (loading_) return;
+                const auto choice = combo->currentData().toString();
+                current_["candidate_tab_action"] = choice == "tab" ? "expand" : "next_candidate";
+                current_["candidate_right_action"] = choice == "right" ? "expand" : "next_page";
+                edited("candidate_tab_action", false);
             });
             input = combo;
         } else if (kind == "boolean") {
@@ -446,6 +473,8 @@ void SettingsPage::fillField(const QString& key) {
     const auto value = current_.value(key);
     if (key == escapeKey) {
         auto* combo = qobject_cast<QComboBox*>(input); combo->setCurrentIndex(combo->findData(escapeValue(current_)));
+    } else if (key == expandKey) {
+        auto* combo = qobject_cast<QComboBox*>(input); combo->setCurrentIndex(combo->findData(expandValue(current_)));
     } else if (auto* spin = qobject_cast<QSpinBox*>(input)) spin->setValue(value.toInt());
     else if (auto* toggle = qobject_cast<QCheckBox*>(input)) toggle->setChecked(value.toBool());
     else if (auto* combo = qobject_cast<QComboBox*>(input)) combo->setCurrentIndex(combo->findData(value.toVariant()));
@@ -459,7 +488,9 @@ void SettingsPage::fill() {
 }
 
 void SettingsPage::revealField(const QString& key) {
-    const auto target = key == "esc_clears_entire_buffer" || key == "esc_commits_composition" ? QString(escapeKey) : key;
+    const auto target = key == "esc_clears_entire_buffer" || key == "esc_commits_composition" ? QString(escapeKey)
+                        : expandSetting(key)                                                     ? QString(expandKey)
+                                                                                                 : key;
     const auto section = fieldSections_.value(target);
     if (section.isEmpty()) return;
     if (auto* toggle = sectionToggles_.value(section)) toggle->setChecked(true);
