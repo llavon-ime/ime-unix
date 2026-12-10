@@ -66,7 +66,7 @@ QString settingHelp(const QString& key) {
         {"selection_key_count", QStringLiteral("選字鍵中實際使用的按鍵數。")},
         {"candidate_page_size", QStringLiteral("候選窗每頁顯示的候選字數量。")},
         {"move_cursor_after_selection", QStringLiteral("選字後，游標移到選定的字之後。")},
-        {"space_action", QStringLiteral("組好的字後面按空白鍵的作用。輸入空白時，用方向鍵下開啟候選窗；注音還沒打完時，空白鍵仍是一聲。")},
+        {"space_action", QStringLiteral("字組好後按空白鍵開啟候選窗；候選窗開著時再按一次會選字或翻到下一頁。選輸入空白時，改用方向鍵下開啟候選窗。注音還沒打完時，空白鍵仍是一聲。")},
         {"escape_action", QStringLiteral("逐步取消：先關閉候選窗，再清除未完成的注音或取消選字。送出組字區：候選窗開啟時先關閉候選窗。")},
         {"smart_english", QStringLiteral("不必切換模式即可混打中英文，輸入法會隨按鍵判斷。")},
         {"shift_space_toggles_width", QStringLiteral("切換英數、空白與一般標點的字寬。關閉時，Shift + 空白鍵送出組字並加上空白。")},
@@ -89,7 +89,7 @@ constexpr auto spaceKey = "space_action";
 bool spaceSetting(const QString& key) { return key == "space_selects_candidate" || key == "space_inputs_space"; }
 QString spaceValue(const QJsonObject& values) {
     if (values.value("space_inputs_space").toBool()) return QStringLiteral("space");
-    return values.value("space_selects_candidate").toBool() ? QStringLiteral("select") : QStringLiteral("open");
+    return values.value("space_selects_candidate").toBool() ? QStringLiteral("select") : QStringLiteral("page");
 }
 bool runtimeSetting(const QString& key) {
     static const QSet<QString> keys{"model_path", "inference_provider", "thread_count", "inference_device", "idle_timeout_seconds"};
@@ -364,8 +364,8 @@ void SettingsPage::buildSection(const QString& section) {
             input = combo;
         } else if (kind == "space") {
             auto* combo = new NativeComboBox;
-            combo->addItem(QStringLiteral("開啟候選窗並選字"), "select");
-            combo->addItem(QStringLiteral("只開啟候選窗"), "open");
+            combo->addItem(QStringLiteral("開啟候選窗，再按選字"), "select");
+            combo->addItem(QStringLiteral("開啟候選窗，再按翻頁"), "page");
             combo->addItem(QStringLiteral("輸入空白"), "space");
             connect(combo, &QComboBox::currentIndexChanged, this, [this, combo] {
                 if (loading_) return;

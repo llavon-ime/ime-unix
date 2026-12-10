@@ -916,7 +916,7 @@ void NativeTests::deferredSettingGroups() {
     // when applying a model, keeps its value; only the edit made here is written.
     auto external = store.load(); external["model_path"] = QStringLiteral("/test/applied.gguf"); store.save(external);
     auto* space = page.findChild<QComboBox*>("setting_space_action"); QVERIFY(space);
-    space->setCurrentIndex(space->findData(external.value("space_selects_candidate").toBool() ? QStringLiteral("open") : QStringLiteral("select")));
+    space->setCurrentIndex(space->findData(external.value("space_selects_candidate").toBool() ? QStringLiteral("page") : QStringLiteral("select")));
     saved = store.load();
     QCOMPARE(saved.value("model_path").toString(), QStringLiteral("/test/applied.gguf"));
     QCOMPARE(saved.value("space_selects_candidate").toBool(), !external.value("space_selects_candidate").toBool());
@@ -1002,7 +1002,7 @@ void NativeTests::settingsPresets() {
     saved = store.load();
     QVERIFY(saved.value("space_inputs_space").toBool()); QVERIFY(saved.value("space_selects_candidate").toBool());
     QCOMPARE(preset->currentData().toString(), QStringLiteral("llavon"));
-    space->setCurrentIndex(space->findData(QStringLiteral("open")));
+    space->setCurrentIndex(space->findData(QStringLiteral("page")));
     saved = store.load();
     QVERIFY(!saved.value("space_inputs_space").toBool()); QVERIFY(!saved.value("space_selects_candidate").toBool());
     space->setCurrentIndex(space->findData(QStringLiteral("select")));
@@ -1010,7 +1010,7 @@ void NativeTests::settingsPresets() {
     QVERIFY(!saved.value("space_inputs_space").toBool()); QVERIFY(saved.value("space_selects_candidate").toBool());
     // A preset that changes the underlying setting refreshes the choice.
     preset->setCurrentIndex(preset->findData(QStringLiteral("microsoft")));
-    QCOMPARE(space->currentData().toString(), QStringLiteral("open"));
+    QCOMPARE(space->currentData().toString(), QStringLiteral("page"));
     QVERIFY(!page.isDirty());
 }
 

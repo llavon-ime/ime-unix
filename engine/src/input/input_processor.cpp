@@ -79,6 +79,13 @@ CandidateKeyOutcome handle_candidate_key(const InputKey& key, const CandidateKey
         return {CandidateKeyAction::SelectIndex, view.cursor};
     }
 
+    // Like Page_Down: land on the first row of the next page, stay on the last.
+    if (key.sym == U' ' && config.space_turns_page) {
+        if (!view.page_by(1, false, config.page_size, candidate_count)) return {CandidateKeyAction::Handled, 0};
+        (void)view.set_cursor(view.page_offset(config.page_size, candidate_count), config.page_size, candidate_count);
+        return {CandidateKeyAction::Redraw, 0};
+    }
+
     const int digit_index = ascii_digit_selection_index(static_cast<std::uint32_t>(key.sym));
     if (digit_index >= 0 && !key.has_blocking_modifier()) {
         const int page_offset = view.page_offset(config.page_size, candidate_count);
@@ -931,6 +938,7 @@ CandidateKeyConfig InputProcessor::candidate_key_config() const {
         .caps_lock_inputs_bopomofo = config_->caps_lock_inputs_bopomofo,
         .selection_keys = config_->selection_keys,
         .tab_moves_cursor = config_->candidate_tab_action == "next_candidate",
+        .space_turns_page = !config_->space_selects_candidate && !config_->space_inputs_space,
     };
 }
 

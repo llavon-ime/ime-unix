@@ -132,6 +132,21 @@ int run_input_processor_tests() {
     no_space.space_selects_candidate = false;
     ok = ok && handle_candidate_key(key(U' '), no_space, view, 25, false, false).action ==
                    CandidateKeyAction::Unhandled;
+    // Without choosing, Space can turn pages like Page_Down instead: it lands
+    // on the first row of the next page and stays on the last page.
+    CandidateKeyConfig space_page = no_space;
+    space_page.space_turns_page = true;
+    CandidateView page_view;
+    page_view.cursor = 3;
+    ok = ok && handle_candidate_key(key(U' '), space_page, page_view, 25, false, false).action ==
+                   CandidateKeyAction::Redraw &&
+         page_view.page == 1 && page_view.cursor == 10;
+    ok = ok && handle_candidate_key(key(U' '), space_page, page_view, 25, false, false).action ==
+                   CandidateKeyAction::Redraw &&
+         page_view.page == 2 && page_view.cursor == 20;
+    ok = ok && handle_candidate_key(key(U' '), space_page, page_view, 25, false, false).action ==
+                   CandidateKeyAction::Handled &&
+         page_view.page == 2 && page_view.cursor == 20;
 
     // Digits select from the current page and stop under a blocking modifier.
     view.reset();

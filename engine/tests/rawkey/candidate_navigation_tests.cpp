@@ -173,16 +173,39 @@ RAWKEY_SUITE("candidate navigation tests", engine_test_candidate_navigation_test
         RAWKEY_ASSERT(space_true.preedit() == top);
         space_true.expect_commit(top);
 
+        // ChooseCandidateUsingSpace=False (macOS Zhuyin): Space never chooses;
+        // in an open list it turns to the next page like Page_Down and stays
+        // on the last page.
         Harness space_false;
         space_false.set_config("ChooseCandidateUsingSpace", "False");
+        space_false.set_config("CandidatePageSize", "3");
         space_false.type("su3");
         space_false.key(Key(" "));
+        RAWKEY_ASSERT(space_false.render_page() == 0);
+        RAWKEY_ASSERT(space_false.candidate(0) == top);
         space_false.key(Key(" "));
         RAWKEY_ASSERT(space_false.has_candidates());
+        RAWKEY_ASSERT(space_false.render_page() == 1);
         RAWKEY_ASSERT(space_false.cursor_index() == 0);
+        const std::string second_page_top = space_false.candidate(0);
+        RAWKEY_ASSERT(second_page_top != top);
         space_false.key(Key("Return"));
-        RAWKEY_ASSERT(space_false.preedit() == top);
-        space_false.expect_commit(top);
+        RAWKEY_ASSERT(space_false.preedit() == second_page_top);
+        space_false.expect_commit(second_page_top);
+
+        Harness space_last;
+        space_last.set_config("ChooseCandidateUsingSpace", "False");
+        space_last.set_config("CandidatePageSize", "3");
+        space_last.type("su3");
+        space_last.key(Key(" "));
+        space_last.key(Key("End"));
+        RAWKEY_ASSERT(space_last.has_candidates());
+        const int last_page = space_last.render_page();
+        RAWKEY_ASSERT(last_page > 0);
+        space_last.key(Key(" "));
+        RAWKEY_ASSERT(space_last.has_candidates());
+        RAWKEY_ASSERT(space_last.render_page() == last_page);
+        space_last.expect_commit(space_last.candidate(static_cast<size_t>(space_last.cursor_index())));
 
         // Escape closes the candidate list, keeping the composition; a second
         // Escape keeps the composition intact.
