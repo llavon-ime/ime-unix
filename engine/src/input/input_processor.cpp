@@ -79,6 +79,13 @@ CandidateKeyOutcome handle_candidate_key(const InputKey& key, const CandidateKey
         return {CandidateKeyAction::SelectIndex, view.cursor};
     }
 
+    // Like Page_Down: land on the first row of the next page, stay on the last.
+    if (key.sym == U' ' && config.space_turns_page) {
+        if (!view.page_by(1, false, config.page_size, candidate_count)) return {CandidateKeyAction::Handled, 0};
+        (void)view.set_cursor(view.page_offset(config.page_size, candidate_count), config.page_size, candidate_count);
+        return {CandidateKeyAction::Redraw, 0};
+    }
+
     const int digit_index = ascii_digit_selection_index(static_cast<std::uint32_t>(key.sym));
     if (digit_index >= 0 && !key.has_blocking_modifier()) {
         const int page_offset = view.page_offset(config.page_size, candidate_count);
@@ -707,6 +714,17 @@ void InputProcessor::process_impl(const InputKey& key) {
         return;
     }
 
+    if (key.sym == U' ' && config_->space_inputs_space && !key.has_blocking_modifier() &&
+        !session_->buffer.empty() && !session_->buffer.has_unfinished_reading_before_caret()) {
+        // An open list closes as Escape would, keeping the current choice.
+        (void)session_->buffer.add_literal(U' ');
+        (void)transition_to(InputStateKind::Inputting);
+        mark_prediction_dirty();
+        redraw();
+        consume();
+        return;
+    }
+
     if (key.sym == U' ' && !session_->buffer.empty() && !session_->buffer.has_unfinished_reading_before_caret()) {
         const bool target_complete = current_candidate_target(*session_, *config_).has_value();
         const bool has_candidates = !available_candidates(*session_, *config_).empty();
@@ -915,11 +933,12 @@ bool InputProcessor::set_candidate_cursor(int index) {
 CandidateKeyConfig InputProcessor::candidate_key_config() const {
     return CandidateKeyConfig{
         .page_size = config_->candidate_page_size,
-        .space_selects_candidate = config_->space_selects_candidate,
+        .space_selects_candidate = config_->space_selects_candidate && !config_->space_inputs_space,
         .selection_key_count = config_->selection_key_count,
         .caps_lock_inputs_bopomofo = config_->caps_lock_inputs_bopomofo,
         .selection_keys = config_->selection_keys,
         .tab_moves_cursor = config_->candidate_tab_action == "next_candidate",
+        .space_turns_page = !config_->space_selects_candidate && !config_->space_inputs_space,
     };
 }
 

@@ -29,6 +29,9 @@ struct CandidateKeyConfig {
     std::string_view selection_keys;
     // When true, Tab moves the candidate cursor instead of expanding the page.
     bool tab_moves_cursor = false;
+    // When true, Space turns to the next page of an open list (macOS Zhuyin)
+    // instead of being left to the rest of the input rules.
+    bool space_turns_page = false;
 };
 
 // What the caller must do after a key was routed while the candidate list is

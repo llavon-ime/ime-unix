@@ -29,6 +29,10 @@ struct Config {
     // the next candidate.
     std::string candidate_tab_action = "expand";
     bool space_selects_candidate = true;
+    // Space after complete characters types a space into the composition
+    // instead of opening or choosing candidates (Down still opens them).
+    // Space still completes an unfinished reading as the first tone.
+    bool space_inputs_space = false;
     bool shift_space_toggles_width = false;
     bool shift_toggles_language = false;
     std::string select_phrase = "before_cursor";
