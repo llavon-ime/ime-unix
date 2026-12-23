@@ -110,7 +110,7 @@ def top_candidates(prediction: bytes) -> str:
 
 def verify_embedded_metallib(log_path: Path) -> None:
     """Fail if llama.cpp compiled Metal shaders at runtime instead of using the
-    precompiled variants embedded by the vcpkg ggml patch."""
+    precompiled variants embedded by the ggml Metal backend."""
     details = log_path.read_text(errors="replace")
     if "ggml_metal_device_init" not in details:
         return  # Metal is unavailable in this environment (for example a headless VM).
