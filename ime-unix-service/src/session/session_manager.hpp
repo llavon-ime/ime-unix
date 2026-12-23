@@ -45,6 +45,7 @@ public:
     PredictionResult predict(std::uint64_t owner_uid, const protocol::PredictRequest& request);
     CloseSessionResult close_session(std::uint64_t owner_uid, const protocol::SessionId& session_id);
     StatusResult status(std::uint64_t owner_uid, const std::optional<protocol::SessionId>& session_id = std::nullopt) const;
+    protocol::RuntimeInfoResponse runtime_info() const;
 
     void reap(Clock::time_point now = Clock::now());
     bool should_idle_shutdown(Clock::time_point now = Clock::now()) const;

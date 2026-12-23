@@ -340,6 +340,19 @@ static int test_config(lv_engine* engine) {
     if (ok) ok = lv_engine_reload_config_json(engine, json, length) == 0;
     if (ok) ok = lv_engine_reload_config_json(engine, "{not json", 9) != 0;
     free(json);
+    if (ok) {
+        lv_engine_refresh_inference_status(engine);
+        const size_t status_needed = lv_engine_inference_status_json(engine, NULL, 0);
+        ok = status_needed > 0;
+        if (ok) {
+            char* status_json = (char*)malloc(status_needed + 1);
+            ok = status_json != NULL &&
+                 lv_engine_inference_status_json(engine, status_json, status_needed + 1) == status_needed &&
+                 strstr(status_json, "\"configured_provider\"") != NULL &&
+                 strstr(status_json, "\"model_loaded\"") != NULL;
+            free(status_json);
+        }
+    }
     return ok;
 }
 

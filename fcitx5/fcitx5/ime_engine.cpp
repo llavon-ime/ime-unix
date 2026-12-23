@@ -492,7 +492,38 @@ void ImeEngine::setConfig(const fcitx::RawConfig&) {
     reload_config();
 }
 
+static std::string format_inference_status(const InferenceStatusSnapshot& info) {
+    const auto provider_label = [](std::string_view value) -> std::string {
+        if (value == "mlx") return "MLX";
+        if (value == "llama_cpp") return "llama.cpp";
+        return "自動";
+    };
+    const std::string device_label = info.configured_device == "cpu" ? "CPU" : "顯示卡";
+    if (info.model_loaded && !info.active_provider.empty()) {
+        std::string summary = provider_label(info.active_provider);
+        std::string detail;
+        if (!info.active_backend.empty()) detail = info.active_backend;
+        if (!info.active_device.empty()) {
+            if (!detail.empty()) detail += " — ";
+            detail += info.active_device;
+        }
+        if (!detail.empty()) summary += "（" + detail + "）";
+        if (!info.fallback_reason.empty()) summary += "；已從 MLX 回退：" + info.fallback_reason;
+        else if (info.gpu_fallback) summary += "；顯示卡不可用，改以 CPU 執行";
+        return summary;
+    }
+    if (!info.last_error.empty()) {
+        return "載入失敗（設定：" + provider_label(info.configured_provider) + " / " + device_label + "）：" + info.last_error;
+    }
+    if (info.connected && info.model_loaded) return "模型已載入（讀取後端資訊中…）";
+    if (info.connected) {
+        return "服務已連線，等待首次輸入載入模型（設定：" + provider_label(info.configured_provider) + " / " + device_label + "）";
+    }
+    return "尚未啟動（首次輸入時自動載入；設定：" + provider_label(info.configured_provider) + " / " + device_label + "）";
+}
+
 std::string ImeEngine::settings_status() const {
+    engine_->refresh_inference_status();
 #ifdef LLAVON_IME_NATIVE_SURROUNDING
     const std::string status = "InputMethodKit: 可取得（不需輔助使用權限）";
 #else
@@ -503,6 +534,7 @@ std::string ImeEngine::settings_status() const {
     }
 #endif
     return nlohmann::json{{"version", LLAVON_IME_DISPLAY_VERSION}, {"context", status},
+        {"inference", format_inference_status(engine_->inference_status())},
         {"status", "設定由拉風原生管理器維護"}, {"config", to_json(engine_->config())}}.dump();
 }
 

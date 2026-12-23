@@ -612,6 +612,26 @@ struct CoreTests {
         precondition(replaced?.contains("/new.gguf") == true, "expected an empty model path to be replaced")
         precondition(ConfigJSON.fillingModelPath(#"{"model_path":""}"#, with: nil)
                      == #"{"model_path":""}"#, "expected no path to leave the config alone")
+
+        let mlxActive = EngineCore.formatInferenceStatus([
+            "connected": true, "model_loaded": true, "configured_provider": "auto",
+            "active_provider": "mlx", "active_backend": "Metal", "active_device": "Apple M4",
+        ])
+        precondition(mlxActive == "MLX（Metal — Apple M4）", "unexpected MLX status: \(mlxActive)")
+        let mlxFallback = EngineCore.formatInferenceStatus([
+            "connected": true, "model_loaded": true, "configured_provider": "auto",
+            "active_provider": "llama_cpp", "active_backend": "Metal", "active_device": "Apple M4",
+            "fallback_reason": "Failed to load the default metallib",
+        ])
+        precondition(mlxFallback.contains("llama.cpp") && mlxFallback.contains("已從 MLX 回退"),
+                     "unexpected fallback status: \(mlxFallback)")
+        let failed = EngineCore.formatInferenceStatus([
+            "connected": false, "model_loaded": false, "configured_provider": "mlx",
+            "configured_device": "gpu", "last_error": "Failed to load",
+        ])
+        precondition(failed.contains("載入失敗") && failed.contains("Failed to load"),
+                     "unexpected failed status: \(failed)")
+        precondition(core.inferenceStatusSummary().contains("尚未啟動"))
     }
 
     private static func type(_ core: EngineCore, _ context: UInt64, _ text: String) {

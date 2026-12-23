@@ -276,6 +276,8 @@ private:
                 } else if constexpr (std::is_same_v<T, protocol::StatusRequest>) {
                     const auto result = server_.sessions_->status(uid_, value.session_id);
                     std::visit([this](const auto& response) { send(protocol::Message{response}); }, result);
+                } else if constexpr (std::is_same_v<T, protocol::RuntimeInfoRequest>) {
+                    send(protocol::Message{server_.sessions_->runtime_info()});
                 } else if constexpr (std::is_same_v<T, protocol::RecordCommitRequest>) {
                     // A connection's Record/Discard stream is ordered independently
                     // of slow model jobs. Parallel workers must not reverse it.

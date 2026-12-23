@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace ime::unix_service {
@@ -25,6 +26,9 @@ enum class RuntimeInferenceProvider : std::uint8_t {
 };
 
 RuntimeInferenceProvider parse_inference_provider(std::string_view value);
+std::string_view inference_provider_name(RuntimeInferenceProvider provider) noexcept;
+std::string_view core_provider_name(llavon::ime::core::InferenceProvider provider) noexcept;
+std::string_view core_backend_name(llavon::ime::core::InferenceBackend backend) noexcept;
 llavon::ime::core::InferenceProvider resolve_inference_provider(RuntimeInferenceProvider provider) noexcept;
 std::optional<llavon::ime::core::InferenceProvider> fallback_inference_provider(
     RuntimeInferenceProvider configured,
@@ -54,6 +58,18 @@ struct RuntimeConfig {
     llavon::ime::core::CoreConfig to_core_config(std::shared_ptr<llavon::ime::core::Logger> logger = {}) const;
 };
 
+struct RuntimeSnapshot {
+    bool model_loaded = false;
+    std::string configured_provider;
+    std::string active_provider;
+    std::string active_backend;
+    std::string active_device;
+    bool gpu_offload = false;
+    bool gpu_fallback = false;
+    std::string fallback_reason;
+    std::string last_error;
+};
+
 class CoreRuntime final {
 public:
     explicit CoreRuntime(RuntimeConfig config);
@@ -64,6 +80,7 @@ public:
     void validate_configuration() const;
     std::unique_ptr<llavon::ime::core::Session> create_session();
     bool loaded() const noexcept;
+    RuntimeSnapshot runtime_snapshot() const;
 
 private:
     void ensure_loaded();
@@ -73,6 +90,7 @@ private:
     mutable std::mutex state_mutex_;
     std::shared_ptr<llavon::ime::core::Core> core_;
     std::shared_ptr<StderrLogger> logger_;
+    RuntimeSnapshot snapshot_;
 };
 
 }  // namespace ime::unix_service

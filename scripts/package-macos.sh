@@ -132,7 +132,10 @@ unix_service_cmake_args=(
     -B "${SERVICE_BUILD_DIR}"
     -G Ninja
     -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
     -DCMAKE_TOOLCHAIN_FILE="${ROOT_DIR}/vcpkg/scripts/buildsystems/vcpkg.cmake"
+    -DVCPKG_OVERLAY_TRIPLETS="${ROOT_DIR}/ime-unix-service/triplets"
+    -DVCPKG_TARGET_TRIPLET=arm64-osx-llavon-release
     -DCMAKE_INSTALL_PREFIX="${PAYLOAD_PREFIX}"
     -DLLAVON_IME_INSTALLED_LORA_TRAINER_PATH="/Library/Application Support/llavon-ime/tools/lora/llavon-lora"
     -DLLAVON_IME_INSTALLED_MODEL_PATH="${MODEL_INSTALL_PATH}"
@@ -144,6 +147,18 @@ fi
 cmake "${unix_service_cmake_args[@]}"
 cmake --build "${SERVICE_BUILD_DIR}"
 ctest --test-dir "${SERVICE_BUILD_DIR}" --output-on-failure
+
+# The build silently skips a Metal variant when the toolchain cannot compile
+# it, and CI hardware cannot exercise every variant at runtime. Require all of
+# them in the release binary so M5-class devices do not lose the tensor path.
+service_symbols="$(nm -gU "${SERVICE_BUILD_DIR}/llavon-ime-unix-service")"
+for variant in baseline bf16 tensor; do
+    if ! grep -q "_ggml_metallib_${variant}_start" <<<"${service_symbols}"; then
+        echo "Prediction service is missing the embedded ${variant} Metal library." >&2
+        exit 1
+    fi
+done
+
 DESTDIR="${PKGROOT}" cmake --install "${SERVICE_BUILD_DIR}"
 
 app_root="${PKGROOT}/Library/Input Methods"
@@ -151,13 +166,26 @@ mkdir -p "${app_root}"
 /usr/bin/ditto --norsrc --noextattr "${app_source}" "${app_root}/${APP_NAME}.app"
 
 payload_root="${PKGROOT}${PAYLOAD_PREFIX}"
+
 model_root="${PKGROOT}${MODEL_INSTALL_DIR}"
 mkdir -p "${model_root}"
-install -m 0644 "${MODEL_PATH}" "${model_root}/$(basename "${MODEL_PATH}")"
+packaged_model="${model_root}/$(basename "${MODEL_PATH}")"
+# Smoke-test with a read-only model (0444) to mirror the root-owned 0644 model
+# file installed on user machines, catching read-write open regressions in MLX.
+install -m 0444 "${MODEL_PATH}" "${packaged_model}"
+
+echo "Smoke-testing the packaged prediction service..."
+python3 "${ROOT_DIR}/scripts/verify-macos-service.py" \
+    --service "${payload_root}/bin/llavon-ime-unix-service" \
+    --model "${packaged_model}" \
+    --tables "${payload_root}/share/llavon-ime/tables" \
+    --require-colocated-metallib
+chmod 0644 "${packaged_model}"
 
 license_root="${payload_root}/share/llavon-ime/licenses"
 cmake \
     -DVCPKG_INSTALLED_DIR="${SERVICE_BUILD_DIR}/vcpkg_installed" \
+    -DPROVIDER_LICENSES_DIR="${payload_root}/share/licenses/ime-unix-service" \
     -DDESTINATION="${license_root}" \
     -DPROJECT_ROOT="${ROOT_DIR}" \
     -P "${ROOT_DIR}/scripts/install-licenses.cmake"
@@ -165,7 +193,7 @@ cmake \
 echo "Building the TIS registration helper..."
 tool_root="${PKGROOT}/Library/Application Support/llavon-ime/tools"
 mkdir -p "${tool_root}"
-xcrun clang -O2 -Wall -Wextra -framework Carbon \
+xcrun clang -O2 -mmacosx-version-min=14.0 -Wall -Wextra -framework Carbon \
     -o "${tool_root}/llavon-ime-tis" \
     "${ROOT_DIR}/packaging/macos/tools/tis.c"
 
@@ -215,6 +243,9 @@ if [[ -n "${DEVELOPER_ID_APPLICATION:-}" ]]; then
     codesign --force --timestamp --options runtime \
         --sign "${DEVELOPER_ID_APPLICATION}" \
         "${payload_root}/bin/llavon-ime-lora-backend"
+    codesign --force --timestamp --options runtime \
+        --sign "${DEVELOPER_ID_APPLICATION}" \
+        "${tool_root}/llavon-ime-tis"
 else
     echo "No Developer ID Application identity; keeping the ad-hoc app signature."
     codesign --force --timestamp=none --sign - \
@@ -225,12 +256,15 @@ else
         "${payload_root}/bin/llavon-ime-lora-gui.app"
     codesign --force --timestamp=none --sign - \
         "${payload_root}/bin/llavon-ime-lora-backend"
+    codesign --force --timestamp=none --sign - \
+        "${tool_root}/llavon-ime-tis"
 fi
 
 required_files=(
     "${app_root}/${APP_NAME}.app/Contents/MacOS/${APP_NAME}"
     "${app_root}/${APP_NAME}.app/Contents/Info.plist"
     "${payload_root}/bin/llavon-ime-unix-service"
+    "${payload_root}/bin/mlx.metallib"
     "${payload_root}/bin/llavon-ime-lora"
     "${payload_root}/bin/llavon-ime-lora-gui"
     "${payload_root}/bin/llavon-ime-lora-backend"
@@ -240,6 +274,8 @@ required_files=(
     "${license_root}/llavon-ime/LICENSE"
     "${license_root}/ime-unix-service/LICENSE"
     "${license_root}/ime-core/LICENSE"
+    "${license_root}/mlx/LICENSE"
+    "${license_root}/mlx-gguf-tools/LICENSE"
     "${license_root}/nlohmann-json/LICENSE"
     "${license_root}/llama-cpp/LICENSE"
     "${license_root}/llavon-ime-model/NOTICE"

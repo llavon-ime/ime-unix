@@ -15,7 +15,7 @@ public:
 private:
     void request(const QJsonObject& request);
     void render(const QJsonObject& state);
-    QLabel *version_, *context_, *status_;
+    QLabel *version_, *context_, *inference_, *status_;
     QCheckBox *checks_ = nullptr, *downloads_ = nullptr;
     QPushButton* check_ = nullptr;
     QProcess process_;

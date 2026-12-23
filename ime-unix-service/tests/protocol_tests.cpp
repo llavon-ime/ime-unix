@@ -67,7 +67,29 @@ bool protocol_test() {
     if (rejected.event_id != discard.event_id) return false;
     const DiscardCommitResponse accepted{discard.event_id, true};
     const auto answered = std::get<DiscardCommitResponse>(decode(encode(Message{accepted})));
-    return answered.event_id == discard.event_id && answered.discarded;
+    if (answered.event_id != discard.event_id || !answered.discarded) return false;
+
+    const auto runtime_req = encode(Message{RuntimeInfoRequest{}});
+    if (decode_message_type(runtime_req) != MessageType::RuntimeInfo ||
+        !std::holds_alternative<RuntimeInfoRequest>(decode(runtime_req))) return false;
+    RuntimeInfoResponse runtime_resp;
+    runtime_resp.service_epoch = opened.service_epoch;
+    runtime_resp.model_loaded = true;
+    runtime_resp.configured_provider = "auto";
+    runtime_resp.active_provider = "llama_cpp";
+    runtime_resp.active_backend = "Metal";
+    runtime_resp.active_device = "Apple M3";
+    runtime_resp.gpu_offload = true;
+    runtime_resp.fallback_reason = "MLX init failed";
+    const auto decoded_runtime = std::get<RuntimeInfoResponse>(decode(encode(Message{runtime_resp})));
+    return decoded_runtime.service_epoch == runtime_resp.service_epoch &&
+           decoded_runtime.model_loaded &&
+           decoded_runtime.configured_provider == "auto" &&
+           decoded_runtime.active_provider == "llama_cpp" &&
+           decoded_runtime.active_backend == "Metal" &&
+           decoded_runtime.active_device == "Apple M3" &&
+           decoded_runtime.gpu_offload &&
+           decoded_runtime.fallback_reason == "MLX init failed";
 }
 
 bool core_adapter_test() {

@@ -150,6 +150,73 @@ class EngineCore {
         return lv_engine_restart_prediction_service(engine) == 0
     }
 
+    func refreshInferenceStatus() {
+        guard let engine else { return }
+        lv_engine_refresh_inference_status(engine)
+    }
+
+    func inferenceStatusJson() -> String? {
+        guard let engine else { return nil }
+        let length = lv_engine_inference_status_json(engine, nil, 0)
+        guard length > 0 else { return nil }
+        var buffer = [CChar](repeating: 0, count: length + 1)
+        let copied = lv_engine_inference_status_json(engine, &buffer, buffer.count)
+        guard copied > 0 else { return nil }
+        return String(cString: buffer)
+    }
+
+    func inferenceStatusSummary() -> String {
+        guard let json = inferenceStatusJson(),
+              let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "尚未啟動"
+        }
+        return Self.formatInferenceStatus(object)
+    }
+
+    static func formatInferenceStatus(_ object: [String: Any]) -> String {
+        let connected = object["connected"] as? Bool ?? false
+        let modelLoaded = object["model_loaded"] as? Bool ?? false
+        let configuredProvider = object["configured_provider"] as? String ?? "auto"
+        let configuredDevice = object["configured_device"] as? String ?? "gpu"
+        let activeProvider = object["active_provider"] as? String ?? ""
+        let activeBackend = object["active_backend"] as? String ?? ""
+        let activeDevice = object["active_device"] as? String ?? ""
+        let gpuFallback = object["gpu_fallback"] as? Bool ?? false
+        let fallbackReason = object["fallback_reason"] as? String ?? ""
+        let lastError = object["last_error"] as? String ?? ""
+
+        let providerLabel: (String) -> String = { value in
+            switch value {
+            case "mlx": return "MLX"
+            case "llama_cpp": return "llama.cpp"
+            default: return "自動"
+            }
+        }
+        let deviceLabel = configuredDevice == "cpu" ? "CPU" : "顯示卡"
+
+        if modelLoaded && !activeProvider.isEmpty {
+            var details: [String] = []
+            if !activeBackend.isEmpty { details.append(activeBackend) }
+            if !activeDevice.isEmpty { details.append(activeDevice) }
+            var summary = providerLabel(activeProvider)
+            if !details.isEmpty { summary += "（" + details.joined(separator: " — ") + "）" }
+            if !fallbackReason.isEmpty { summary += "；已從 MLX 回退：\(fallbackReason)" }
+            else if gpuFallback { summary += "；顯示卡不可用，改以 CPU 執行" }
+            return summary
+        }
+        if !lastError.isEmpty {
+            return "載入失敗（設定：\(providerLabel(configuredProvider)) / \(deviceLabel)）：\(lastError)"
+        }
+        if connected && modelLoaded {
+            return "模型已載入（讀取後端資訊中…）"
+        }
+        if connected {
+            return "服務已連線，等待首次輸入載入模型（設定：\(providerLabel(configuredProvider)) / \(deviceLabel)）"
+        }
+        return "尚未啟動（首次輸入時自動載入；設定：\(providerLabel(configuredProvider)) / \(deviceLabel)）"
+    }
+
     // MARK: - Contexts
 
     func allocateContext() -> UInt64 {

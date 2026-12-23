@@ -10,7 +10,7 @@ std::string requestMacHost(const std::string& request) {
     const auto name = override && *override ? std::string(override) : "org.llavon-ime.settings." + std::to_string(getuid());
     auto cfName = CFStringCreateWithCString(nullptr, name.c_str(), kCFStringEncodingUTF8);
     auto port = CFMessagePortCreateRemote(nullptr, cfName); CFRelease(cfName);
-    if (!port) return R"({"error":"尚未連接輸入法，請先啟用拉風輸入法。"})";
+    if (!port) return R"({"error":"尚未連接拉風輸入法；請先在「系統設定 → 鍵盤 → 文字輸入」加入並切換至「拉風輸入法」一次，再重新整理。"})";
     auto data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(request.data()), static_cast<CFIndex>(request.size()));
     CFDataRef reply = nullptr;
     const auto status = CFMessagePortSendRequest(port, 1, data, 1, 2, kCFRunLoopDefaultMode, &reply);

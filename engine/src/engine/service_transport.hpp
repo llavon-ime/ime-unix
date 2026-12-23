@@ -37,11 +37,28 @@ struct ServiceTransportOptions {
     std::uint32_t idle_timeout_seconds = 1800;
     bool auto_start = true;
     std::chrono::milliseconds connect_timeout{1000};
+    std::chrono::milliseconds spawn_wait_timeout{5000};
+    std::chrono::milliseconds spawn_backoff{10000};
     std::chrono::milliseconds handshake_timeout{5000};
     std::chrono::milliseconds request_timeout{30000};
     // The first prediction after connecting may load a model and prepare GPU pipelines.
     std::chrono::milliseconds cold_prediction_timeout{120000};
     std::size_t max_pending_requests = 128;
+};
+
+struct InferenceStatusSnapshot {
+    bool connected = false;
+    bool model_loaded = false;
+    bool runtime_queried = false;
+    std::string configured_provider = "auto";
+    std::string configured_device = "gpu";
+    std::string active_provider;
+    std::string active_backend;
+    std::string active_device;
+    bool gpu_offload = false;
+    bool gpu_fallback = false;
+    std::string fallback_reason;
+    std::string last_error;
 };
 
 // Keep frontend runtime policy in one place. Platform paths and explicit model
@@ -67,6 +84,7 @@ public:
                  std::u16string context, std::vector<protocol::PaddingEntry> padding, Callback callback);
     void close_session(const protocol::SessionId& session_id, Callback callback);
     void status(std::optional<protocol::SessionId> session_id, Callback callback);
+    void runtime_info(Callback callback);
     void shutdown(Callback callback);
     void record_commit(protocol::RecordCommitRequest request);
     // Tells the service that the user immediately corrected the commit with
@@ -79,6 +97,7 @@ public:
     void reconfigure(ServiceTransportOptions options);
     bool connected() const noexcept;
     std::optional<protocol::ServiceEpoch> service_epoch() const;
+    InferenceStatusSnapshot inference_status() const;
     const ServiceTransportOptions& options() const noexcept;
 
     static std::filesystem::path default_socket_path();
@@ -86,7 +105,7 @@ public:
 
 private:
     std::atomic<bool> prefer_non_pronoun_variants_{false};
-    enum class RequestKind : std::uint8_t { Open, Predict, Close, Status, Shutdown, RecordCommit, DiscardCommit };
+    enum class RequestKind : std::uint8_t { Open, Predict, Close, Status, RuntimeInfo, Shutdown, RecordCommit, DiscardCommit };
     struct Pending {
         RequestKind kind;
         protocol::Message message;
@@ -112,6 +131,7 @@ private:
     bool connected_ = false;
     bool cold_prediction_ = true;
     int socket_fd_ = -1;
+    InferenceStatusSnapshot inference_status_;
     std::chrono::steady_clock::time_point spawn_backoff_until_{};
     std::jthread worker_;
 };

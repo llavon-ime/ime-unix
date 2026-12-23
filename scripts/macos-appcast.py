@@ -40,7 +40,7 @@ def generate(version, package, signature, repository, release_notes, previous=No
     ET.SubElement(item, "pubDate").text = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
     ET.SubElement(item, f"{{{SPARKLE}}}version").text = version
     ET.SubElement(item, f"{{{SPARKLE}}}shortVersionString").text = version
-    ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "13.0"
+    ET.SubElement(item, f"{{{SPARKLE}}}minimumSystemVersion").text = "14.0"
     # Inline notes avoid loading remote web content in the IME process. The
     # tag message is Markdown; without a format Sparkle renders it as HTML,
     # which drops line breaks and shows the heading marks literally. Every

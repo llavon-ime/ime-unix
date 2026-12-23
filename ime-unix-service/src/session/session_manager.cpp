@@ -250,6 +250,24 @@ StatusResult SessionManager::status(std::uint64_t owner_uid, const std::optional
     return response;
 }
 
+protocol::RuntimeInfoResponse SessionManager::runtime_info() const {
+    protocol::RuntimeInfoResponse response;
+    response.service_epoch = service_epoch_;
+    if (runtime_) {
+        const auto snapshot = runtime_->runtime_snapshot();
+        response.model_loaded = snapshot.model_loaded;
+        response.configured_provider = snapshot.configured_provider;
+        response.active_provider = snapshot.active_provider;
+        response.active_backend = snapshot.active_backend;
+        response.active_device = snapshot.active_device;
+        response.gpu_offload = snapshot.gpu_offload;
+        response.gpu_fallback = snapshot.gpu_fallback;
+        response.fallback_reason = snapshot.fallback_reason;
+        response.last_error = snapshot.last_error;
+    }
+    return response;
+}
+
 void SessionManager::reap(Clock::time_point now) {
     std::lock_guard lock(mutex_);
     reap_locked(now);

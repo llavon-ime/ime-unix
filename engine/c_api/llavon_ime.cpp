@@ -79,6 +79,7 @@ struct lv_engine {
     RenderState render;
     lv_render_info info = {};
     std::string config_json;
+    std::string inference_status_json;
     bool model_path_override = false;
 };
 
@@ -424,6 +425,32 @@ size_t lv_engine_accessibility_detail(lv_engine* engine, char* buffer, size_t ca
     const auto state = engine->engine->accessibility_state();
     copy_utf8(state.detail, buffer, capacity);
     return state.detail.size();
+}
+
+size_t lv_engine_inference_status_json(lv_engine* engine, char* buffer, size_t capacity) {
+    if (engine == nullptr || engine->engine == nullptr) return 0;
+    const auto status = engine->engine->inference_status();
+    engine->inference_status_json = nlohmann::json{
+        {"connected", status.connected},
+        {"model_loaded", status.model_loaded},
+        {"runtime_queried", status.runtime_queried},
+        {"configured_provider", status.configured_provider},
+        {"configured_device", status.configured_device},
+        {"active_provider", status.active_provider},
+        {"active_backend", status.active_backend},
+        {"active_device", status.active_device},
+        {"gpu_offload", status.gpu_offload},
+        {"gpu_fallback", status.gpu_fallback},
+        {"fallback_reason", status.fallback_reason},
+        {"last_error", status.last_error},
+    }.dump();
+    copy_utf8(engine->inference_status_json, buffer, capacity);
+    return engine->inference_status_json.size();
+}
+
+void lv_engine_refresh_inference_status(lv_engine* engine) {
+    if (engine == nullptr || engine->engine == nullptr) return;
+    engine->engine->refresh_inference_status();
 }
 
 }  // extern "C"

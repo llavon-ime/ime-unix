@@ -111,7 +111,7 @@ jobs:
                    "${payload}/tools" \
                    "${payload}/share/llavon-ime/tables"
           ditto "dist/macos/LlavonIME.app" "${root}/Library/Input Methods/LlavonIME.app"
-          clang -O2 -Wall -Wextra -framework Carbon \
+          clang -O2 -mmacosx-version-min=14.0 -Wall -Wextra -framework Carbon \
             -o "${payload}/tools/llavon-ime-tis" packaging/macos/tools/tis.c
           cp ime-core/table/bopomofo_char.json "${payload}/share/llavon-ime/tables/"
           component="${RUNNER_TEMP}/llavon-ime-component.pkg"
@@ -137,6 +137,8 @@ jobs:
           set -euo pipefail
           expanded="${RUNNER_TEMP}/expanded-package"
           pkgutil --expand "${RUNNER_TEMP}/llavon-ime-install-check.pkg" "${expanded}"
+          grep -q 'hostArchitectures="arm64"' "${expanded}/Distribution"
+          grep -q '<os-version min="14.0"/>' "${expanded}/Distribution"
           grep -q '<conclusion file="Conclusion.html"' "${expanded}/Distribution"
           grep -q '登出並重新登入，或重新啟動 Mac' "${expanded}/Resources/Conclusion.html"
           grep -q '更新：</strong>不需要登出' "${expanded}/Resources/Conclusion.html"

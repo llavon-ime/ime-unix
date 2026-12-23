@@ -61,6 +61,19 @@ if(LLAVON_IME_DEBUG)
 endif()
 
 install(TARGETS ${IME_UNIX_SERVICE_TARGET} RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+# ime-core is added with EXCLUDE_FROM_ALL so its static library and headers are
+# not installed alongside the service, which also skips its own install() rules.
+# Explicitly install provider runtime assets (such as macOS mlx.metallib) next
+# to the service executable so MLX finds them via colocated lookup on user Macs.
+get_target_property(IME_CORE_RUNTIME_FILES ime-core IME_CORE_RUNTIME_FILES)
+if(IME_CORE_RUNTIME_FILES)
+    install(FILES ${IME_CORE_RUNTIME_FILES} DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+get_target_property(IME_CORE_PROVIDER_LICENSE_FILES ime-core IME_CORE_PROVIDER_LICENSE_FILES)
+if(IME_CORE_PROVIDER_LICENSE_FILES)
+    install(FILES ${IME_CORE_PROVIDER_LICENSE_FILES}
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/ime-unix-service")
+endif()
 find_package(Git REQUIRED)
 set(LLAVON_LORA_SUBMODULE "${CMAKE_CURRENT_SOURCE_DIR}/../lora-trainer")
 execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}/.." ls-files --stage -- lora-trainer

@@ -78,6 +78,11 @@ if ! command -v clang++ >/dev/null 2>&1; then
     echo "Required compiler not found: clang++" >&2
     exit 2
 fi
+if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+    echo "Metal shader compiler (xcrun -sdk macosx metal) not found." >&2
+    echo "Install Xcode or the Metal Toolchain (xcodebuild -downloadComponent MetalToolchain) to build MLX/Metal shaders." >&2
+    exit 2
+fi
 if ! command -v ninja >/dev/null 2>&1; then
     echo "Note: ninja not found; CMake will fall back to Unix Makefiles." >&2
 fi
@@ -98,8 +103,11 @@ if [[ ! -x "${ROOT_DIR}/vcpkg/vcpkg" ]]; then
     "${ROOT_DIR}/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 fi
 
-# The release package installs the model globally; detect it directly there
-# and only download when it is missing.
+# The release package installs the model globally. The model is republished
+# under the same file name, so the installed copy is only reused when it
+# matches the SHA-256 Hugging Face reports for the current revision (the
+# x-linked-etag of the resolve redirect). Without that header (offline, or a
+# mirror that does not send it) the installed copy is kept.
 SUDO=()
 if ((EUID != 0)); then
     if ! command -v sudo >/dev/null 2>&1; then
@@ -109,15 +117,36 @@ if ((EUID != 0)); then
     SUDO=(sudo)
 fi
 
-if [[ -s "${MODEL_INSTALL_PATH}" ]]; then
-    echo "Using installed model: ${MODEL_INSTALL_PATH}"
+MODEL_SHA256="$(curl --silent --head --max-time 15 "${MODEL_URL}" 2>/dev/null |
+    tr -d '\r' |
+    sed -n 's/^x-linked-etag: *"\{0,1\}\([0-9a-f]\{64\}\)"\{0,1\}$/\1/Ip' |
+    head -n 1 || true)"
+
+download_model=0
+if [[ ! -s "${MODEL_INSTALL_PATH}" ]]; then
+    download_model=1
+elif [[ -z "${MODEL_SHA256}" ]]; then
+    echo "Warning: could not get the latest model checksum from ${MODEL_URL};" >&2
+    echo "         using the installed model without checking it: ${MODEL_INSTALL_PATH}" >&2
+elif [[ "$(shasum -a 256 "${MODEL_INSTALL_PATH}" | cut -d' ' -f1)" != "${MODEL_SHA256}" ]]; then
+    echo "Installed model does not match the latest release (${MODEL_SHA256}); updating it."
+    download_model=1
 else
+    echo "Using installed model (up to date): ${MODEL_INSTALL_PATH}"
+fi
+
+if ((download_model)); then
     echo "Downloading model to ${MODEL_INSTALL_PATH}..."
     "${SUDO[@]}" mkdir -p "/Library/Application Support/llavon-ime/models"
     MODEL_PART_PATH="${TMPDIR:-/tmp}/${MODEL_FILE}.part"
     trap 'rm -f "${MODEL_PART_PATH}"' EXIT
     curl --fail --location --retry 3 --output "${MODEL_PART_PATH}" "${MODEL_URL}"
     test -s "${MODEL_PART_PATH}"
+    if [[ -n "${MODEL_SHA256}" ]] &&
+        ! printf '%s  %s\n' "${MODEL_SHA256}" "${MODEL_PART_PATH}" | shasum -a 256 --check --status; then
+        echo "Downloaded model does not match the expected SHA-256 ${MODEL_SHA256}." >&2
+        exit 1
+    fi
     "${SUDO[@]}" install -m 0644 "${MODEL_PART_PATH}" "${MODEL_INSTALL_PATH}"
     rm -f "${MODEL_PART_PATH}"
     trap - EXIT
@@ -171,7 +200,10 @@ restart_stale_lora_manager() {
     installed_inode="$(stat -f '%i' "${gui_path}" 2>/dev/null || true)"
     sleep 2  # give a running manager time to hand itself over
     for pid in $(pgrep -f 'llavon-ime-lora-gui' 2>/dev/null || true); do
-        exe="$(ps -p "${pid}" -o comm= 2>/dev/null | sed 's/^ *//')"
+        # The match also lists the manager's backend, which exits together
+        # with a manager replaced earlier in this loop; skip vanished PIDs.
+        exe="$(ps -p "${pid}" -o comm= 2>/dev/null | sed 's/^ *//' || true)"
+        [[ -n "${exe}" ]] || continue
         case "${exe}" in
             "${gui_path}" | */llavon-ime-lora-gui) ;;
             *) continue ;;
@@ -243,6 +275,10 @@ else
     # The package payload lives outside the home directory.
     "${SUDO[@]}" cmake --install "${ROOT_DIR}/ime-unix-service/build/macos" --prefix "${INSTALL_PREFIX}"
 fi
+if [[ ! -s "${INSTALL_PREFIX}/bin/mlx.metallib" ]]; then
+    echo "Expected MLX Metal library was not installed: ${INSTALL_PREFIX}/bin/mlx.metallib" >&2
+    exit 1
+fi
 
 if [[ -z "${LLAVON_IME_SKIP_LORA_TRAINER:-}" ]]; then
     echo "Downloading the pinned LoRA Trainer release into ${LORA_TRAINER_DIR}..."
@@ -264,7 +300,10 @@ else
 fi
 
 if [[ -z "${LLAVON_IME_SKIP_LORA_GUI_RESTART:-}" ]]; then
-    restart_stale_lora_manager
+    # Refreshing the manager is best effort: the service is already installed,
+    # and the caller still has to replace the input method app.
+    restart_stale_lora_manager ||
+        echo "warning: could not refresh the LoRA manager; reopen it to load the new build." >&2
 fi
 
 if [[ "${LLAVON_IME_SERVICE_SKIP_NEXT_STEPS:-}" != "1" ]]; then

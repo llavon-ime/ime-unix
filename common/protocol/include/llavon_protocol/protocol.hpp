@@ -31,6 +31,7 @@ enum class MessageType : std::uint8_t {
     Error = 7,
     RecordCommit = 8,
     DiscardCommit = 9,
+    RuntimeInfo = 10,
 };
 
 enum class ErrorCode : std::uint8_t {
@@ -101,6 +102,19 @@ struct StatusResponse {
 };
 struct ShutdownRequest {};
 struct ShutdownResponse { bool accepted = false; };
+struct RuntimeInfoRequest {};
+struct RuntimeInfoResponse {
+    ServiceEpoch service_epoch{};
+    bool model_loaded = false;
+    std::string configured_provider;
+    std::string active_provider;
+    std::string active_backend;
+    std::string active_device;
+    bool gpu_offload = false;
+    bool gpu_fallback = false;
+    std::string fallback_reason;
+    std::string last_error;
+};
 struct Error {
     ErrorCode code = ErrorCode::ProtocolError;
     SessionId session_id{};
@@ -112,7 +126,8 @@ struct Error {
 using Message = std::variant<OpenSessionRequest, OpenSessionResponse, PredictRequest, Prediction,
                              CloseSessionRequest, CloseSessionResponse, StatusRequest, StatusResponse,
                              ShutdownRequest, ShutdownResponse, Error, RecordCommitRequest, RecordCommitResponse,
-                             DiscardCommitRequest, DiscardCommitResponse>;
+                             DiscardCommitRequest, DiscardCommitResponse,
+                             RuntimeInfoRequest, RuntimeInfoResponse>;
 
 class ProtocolError : public std::runtime_error {
 public:

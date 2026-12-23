@@ -94,4 +94,9 @@ copy_license(
     NOTICE
     true)
 
+if(DEFINED PROVIDER_LICENSES_DIR AND NOT "${PROVIDER_LICENSES_DIR}" STREQUAL "")
+    copy_license("${PROVIDER_LICENSES_DIR}/MLX-LICENSE.txt" "mlx" LICENSE false)
+    copy_license("${PROVIDER_LICENSES_DIR}/MLX-gguf-tools-LICENSE.txt" "mlx-gguf-tools" LICENSE false)
+endif()
+
 message(STATUS "Installed license notices for vcpkg triplet ${VCPKG_TARGET_TRIPLET} to ${DESTINATION}")

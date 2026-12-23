@@ -114,14 +114,14 @@ build_tis_tool() {
     if [[ -x "${TIS_TOOL}" && "${TIS_TOOL}" -nt "${ROOT_DIR}/packaging/macos/tools/tis.c" ]]; then
         return 0
     fi
-    xcrun clang -O2 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -framework Carbon \
+    xcrun clang -O2 -mmacosx-version-min=14.0 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -framework Carbon \
         -o "${TIS_TOOL}" "${ROOT_DIR}/packaging/macos/tools/tis.c"
 }
 
 echo "Building the engine..."
 cmake -S "${ROOT_DIR}/engine" -B "${ENGINE_BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
     -DCMAKE_TOOLCHAIN_FILE="${ROOT_DIR}/vcpkg/scripts/buildsystems/vcpkg.cmake" \
     -DLLAVON_IME_ENGINE_BUILD_TESTS=OFF \
     -DLLAVON_IME_INSTALLED_MODEL_PATH="${INSTALLED_MODEL_PATH}"
@@ -137,7 +137,7 @@ ditto "${SPARKLE_DIR}/Sparkle.framework" "${APP_DIR}/Contents/Frameworks/Sparkle
 cp "${SPARKLE_DIR}/LICENSE" "${APP_DIR}/Contents/Resources/ThirdParty/Sparkle-LICENSE"
 
 swiftc -O -warnings-as-errors -parse-as-library \
-    -target "$(uname -m)-apple-macos13.0" \
+    -target "$(uname -m)-apple-macos14.0" \
     -module-name LlavonIMEApp \
     -F "${SPARKLE_DIR}" -framework Sparkle \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks \

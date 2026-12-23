@@ -37,7 +37,8 @@ std::filesystem::path env_path(const char* name) {
 
 void validate_limits(const ServiceTransportOptions& options) {
     if (options.max_pending_requests == 0 || options.max_pending_requests > 65536 ||
-        options.connect_timeout.count() <= 0 || options.handshake_timeout.count() <= 0 ||
+        options.connect_timeout.count() <= 0 || options.spawn_wait_timeout.count() <= 0 ||
+        options.spawn_backoff.count() < 0 || options.handshake_timeout.count() <= 0 ||
         options.request_timeout.count() <= 0 || options.cold_prediction_timeout.count() <= 0)
         throw std::invalid_argument("invalid transport limits");
     if (options.inference_provider != "auto" && options.inference_provider != "mlx" &&
@@ -106,6 +107,8 @@ ServiceTransport::ServiceTransport(ServiceTransportOptions options) : options_(s
     validate_limits(options_);
     if (options_.socket_path.empty()) options_.socket_path = default_socket_path();
     if (options_.service_path.empty()) options_.service_path = default_service_path();
+    inference_status_.configured_provider = options_.inference_provider;
+    inference_status_.configured_device = options_.gpu_layers == 0 ? "cpu" : "gpu";
     worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
 
@@ -138,6 +141,10 @@ void ServiceTransport::close_session(const protocol::SessionId& session_id, Call
 
 void ServiceTransport::status(std::optional<protocol::SessionId> session_id, Callback callback) {
     enqueue(RequestKind::Status, protocol::Message{protocol::StatusRequest{session_id}}, std::move(callback));
+}
+
+void ServiceTransport::runtime_info(Callback callback) {
+    enqueue(RequestKind::RuntimeInfo, protocol::Message{protocol::RuntimeInfoRequest{}}, std::move(callback));
 }
 
 void ServiceTransport::shutdown(Callback callback) {
@@ -188,6 +195,12 @@ void ServiceTransport::reconfigure(ServiceTransportOptions options) {
     }
     if (options.socket_path.empty()) options.socket_path = default_socket_path();
     if (options.service_path.empty()) options.service_path = default_service_path();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        inference_status_ = InferenceStatusSnapshot{};
+        inference_status_.configured_provider = options.inference_provider;
+        inference_status_.configured_device = options.gpu_layers == 0 ? "cpu" : "gpu";
+    }
     options_ = std::move(options);
     worker_ = std::jthread([this](std::stop_token stop) { run(stop); });
 }
@@ -195,6 +208,11 @@ void ServiceTransport::reconfigure(ServiceTransportOptions options) {
 std::optional<protocol::ServiceEpoch> ServiceTransport::service_epoch() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return epoch_;
+}
+
+InferenceStatusSnapshot ServiceTransport::inference_status() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return inference_status_;
 }
 
 const ServiceTransportOptions& ServiceTransport::options() const noexcept {
@@ -350,7 +368,11 @@ void ServiceTransport::run(std::stop_token stop) {
         } catch (const std::exception& error) {
             disconnect();
             bool stopping = false;
-            { std::lock_guard<std::mutex> lock(mutex_); stopping = stopping_; }
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                stopping = stopping_;
+                if (!stopping) inference_status_.last_error = error.what();
+            }
             fail(std::move(pending), stopping ? protocol::ErrorCode::ServiceShuttingDown : protocol::ErrorCode::ModelError, error.what());
         }
     }
@@ -401,7 +423,8 @@ bool ServiceTransport::ensure_connected() {
         arguments.emplace_back("--max-concurrent-predictions"); arguments.emplace_back(std::to_string(options_.max_concurrent_predictions));
         arguments.emplace_back("--idle-timeout"); arguments.emplace_back(std::to_string(options_.idle_timeout_seconds));
         if (launch_service(arguments)) {
-            for (int attempt = 0; attempt < 40 && fd < 0; ++attempt) {
+            const auto spawn_deadline = std::chrono::steady_clock::now() + options_.spawn_wait_timeout;
+            while (fd < 0 && std::chrono::steady_clock::now() < spawn_deadline) {
                 { std::lock_guard<std::mutex> lock(mutex_); if (stopping_) return false; }
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
                 fd = connect();
@@ -409,7 +432,10 @@ bool ServiceTransport::ensure_connected() {
         }
     }
     if (fd < 0 && spawn_allowed) {
-        spawn_backoff_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        spawn_backoff_until_ = std::chrono::steady_clock::now() + options_.spawn_backoff;
+        std::lock_guard<std::mutex> lock(mutex_);
+        inference_status_.connected = false;
+        inference_status_.last_error = "無法啟動或連線預測服務（已逾時）";
     }
     if (fd < 0) return false;
 
@@ -437,8 +463,19 @@ bool ServiceTransport::ensure_connected() {
             if (stopping_) return false;
             connected_ = true;
             cold_prediction_ = !status->model_loaded;
+            inference_status_.connected = true;
+            inference_status_.model_loaded = status->model_loaded;
+            inference_status_.last_error.clear();
         }
         return true;
+    } catch (const std::exception& error) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            inference_status_.connected = false;
+            inference_status_.last_error = error.what();
+        }
+        disconnect();
+        return false;
     } catch (...) {
         disconnect();
         return false;
@@ -453,6 +490,7 @@ void ServiceTransport::disconnect() noexcept {
         socket_fd_ = -1;
     }
     connected_ = false;
+    inference_status_.connected = false;
 }
 
 void ServiceTransport::shutdown_service() noexcept {
@@ -503,6 +541,7 @@ bool ServiceTransport::matches(RequestKind kind, const protocol::Message& reques
             return sent && received && sent->session_id == received->session_id;
         }
         case RequestKind::Status: return std::holds_alternative<protocol::StatusResponse>(response);
+        case RequestKind::RuntimeInfo: return std::holds_alternative<protocol::RuntimeInfoResponse>(response);
         case RequestKind::Shutdown: return std::holds_alternative<protocol::ShutdownResponse>(response);
         case RequestKind::RecordCommit: {
             const auto* sent = std::get_if<protocol::RecordCommitRequest>(&request);
@@ -539,9 +578,34 @@ void ServiceTransport::observe_response(const protocol::Message& response) {
             // Keep the new epoch; callers validate their session IDs against the server response.
         }
         epoch_ = value->service_epoch;
+        inference_status_.connected = true;
+        inference_status_.model_loaded = value->model_loaded;
+    } else if (const auto* runtime = std::get_if<protocol::RuntimeInfoResponse>(&response)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        epoch_ = runtime->service_epoch;
+        inference_status_.connected = true;
+        inference_status_.runtime_queried = true;
+        inference_status_.model_loaded = runtime->model_loaded;
+        if (!runtime->configured_provider.empty()) inference_status_.configured_provider = runtime->configured_provider;
+        inference_status_.active_provider = runtime->active_provider;
+        inference_status_.active_backend = runtime->active_backend;
+        inference_status_.active_device = runtime->active_device;
+        inference_status_.gpu_offload = runtime->gpu_offload;
+        inference_status_.gpu_fallback = runtime->gpu_fallback;
+        inference_status_.fallback_reason = runtime->fallback_reason;
+        inference_status_.last_error = runtime->last_error;
     } else if (const auto* opened = std::get_if<protocol::OpenSessionResponse>(&response)) {
         std::lock_guard<std::mutex> lock(mutex_);
         epoch_ = opened->service_epoch;
+    } else if (const auto* error = std::get_if<protocol::Error>(&response)) {
+        if (error->code == protocol::ErrorCode::ModelError && !error->message.empty()) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            inference_status_.last_error = error->message;
+        }
+    } else if (std::holds_alternative<protocol::Prediction>(response)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        inference_status_.model_loaded = true;
+        inference_status_.last_error.clear();
     }
 }
 

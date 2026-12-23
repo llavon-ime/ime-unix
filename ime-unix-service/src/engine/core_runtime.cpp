@@ -17,6 +17,34 @@ detail::RuntimeInferenceProvider detail::parse_inference_provider(std::string_vi
     throw std::invalid_argument("invalid inference provider: " + std::string(value));
 }
 
+std::string_view detail::inference_provider_name(RuntimeInferenceProvider provider) noexcept {
+    switch (provider) {
+        case RuntimeInferenceProvider::automatic: return "auto";
+        case RuntimeInferenceProvider::mlx: return "mlx";
+        case RuntimeInferenceProvider::llama_cpp: return "llama_cpp";
+    }
+    return "auto";
+}
+
+std::string_view detail::core_provider_name(llavon::ime::core::InferenceProvider provider) noexcept {
+    switch (provider) {
+        case llavon::ime::core::InferenceProvider::mlx: return "mlx";
+        case llavon::ime::core::InferenceProvider::llama_cpp: return "llama_cpp";
+    }
+    return "llama_cpp";
+}
+
+std::string_view detail::core_backend_name(llavon::ime::core::InferenceBackend backend) noexcept {
+    switch (backend) {
+        case llavon::ime::core::InferenceBackend::cpu: return "CPU";
+        case llavon::ime::core::InferenceBackend::cuda: return "CUDA";
+        case llavon::ime::core::InferenceBackend::vulkan: return "Vulkan";
+        case llavon::ime::core::InferenceBackend::metal: return "Metal";
+        case llavon::ime::core::InferenceBackend::automatic: return "automatic";
+    }
+    return "CPU";
+}
+
 llavon::ime::core::InferenceProvider detail::resolve_inference_provider(
     RuntimeInferenceProvider provider) noexcept {
     switch (provider) {
@@ -89,7 +117,9 @@ bool usable_fallback(const RuntimeConfig& config) {
 }
 
 std::shared_ptr<llavon::ime::core::Core> load_core(llavon::ime::core::CoreConfig& core_config,
-                                                   detail::RuntimeInferenceProvider configured) {
+                                                   detail::RuntimeInferenceProvider configured,
+                                                   std::string& fallback_reason) {
+    fallback_reason.clear();
     try {
         return std::make_shared<llavon::ime::core::Core>(core_config);
     } catch (const llavon::ime::core::ModelVocabularyMismatch&) {
@@ -97,7 +127,8 @@ std::shared_ptr<llavon::ime::core::Core> load_core(llavon::ime::core::CoreConfig
     } catch (const std::exception& error) {
         const auto fallback = detail::fallback_inference_provider(configured, core_config.inference_provider);
         if (!fallback) throw;
-        std::clog << "[SRV] MLX initialization failed (" << error.what()
+        fallback_reason = error.what();
+        std::clog << "[SRV] MLX initialization failed (" << fallback_reason
                   << "); falling back to llama.cpp\n";
         core_config.inference_provider = *fallback;
         return std::make_shared<llavon::ime::core::Core>(core_config);
@@ -106,7 +137,9 @@ std::shared_ptr<llavon::ime::core::Core> load_core(llavon::ime::core::CoreConfig
 
 }  // namespace
 
-CoreRuntime::CoreRuntime(RuntimeConfig config) : config_(std::move(config)) {}
+CoreRuntime::CoreRuntime(RuntimeConfig config) : config_(std::move(config)) {
+    snapshot_.configured_provider = std::string(detail::inference_provider_name(config_.inference_provider));
+}
 
 void CoreRuntime::validate_configuration() const {
     if (!std::filesystem::is_regular_file(config_.model_path) && !usable_fallback(config_)) {
@@ -145,41 +178,65 @@ bool CoreRuntime::loaded() const noexcept {
     return core_ != nullptr;
 }
 
+RuntimeSnapshot CoreRuntime::runtime_snapshot() const {
+    std::lock_guard lock(state_mutex_);
+    return snapshot_;
+}
+
 void CoreRuntime::ensure_loaded() {
     std::call_once(load_once_, [this]() {
-        validate_configuration();
-        auto logger = std::make_shared<StderrLogger>();
-        auto core_config = config_.to_core_config(logger);
-        if (!std::filesystem::is_regular_file(core_config.model_path)) {
-            std::clog << "[SRV] model file not found: " << core_config.model_path.string()
-                      << "; using the installed model " << config_.fallback_model_path.string() << '\n';
-            core_config.model_path = config_.fallback_model_path;
-        }
-        std::shared_ptr<llavon::ime::core::Core> core;
         try {
-            core = load_core(core_config, config_.inference_provider);
-        } catch (const llavon::ime::core::ModelVocabularyMismatch& error) {
-            if (core_config.model_path == config_.fallback_model_path || !usable_fallback(config_)) throw;
-            std::clog << "[SRV] model " << core_config.model_path.string() << " has " << error.model_tokens()
-                      << " tokens but the tables expect " << error.tokenizer_tokens()
-                      << "; it was built for another base model. Using the installed model "
-                      << config_.fallback_model_path.string() << '\n';
-            const auto incompatible = core_config.model_path;
-            core_config.model_path = config_.fallback_model_path;
-            core_config.inference_provider = detail::resolve_inference_provider(config_.inference_provider);
-            core = load_core(core_config, config_.inference_provider);
-            // Only once the replacement loaded: drop the stale selection.
-            if (config_.incompatible_model_replaced) {
-                try {
-                    config_.incompatible_model_replaced(incompatible);
-                } catch (const std::exception& failure) {
-                    std::clog << "[SRV] unable to clear the incompatible model selection: " << failure.what() << '\n';
+            validate_configuration();
+            auto logger = std::make_shared<StderrLogger>();
+            auto core_config = config_.to_core_config(logger);
+            if (!std::filesystem::is_regular_file(core_config.model_path)) {
+                std::clog << "[SRV] model file not found: " << core_config.model_path.string()
+                          << "; using the installed model " << config_.fallback_model_path.string() << '\n';
+                core_config.model_path = config_.fallback_model_path;
+            }
+            std::string fallback_reason;
+            std::shared_ptr<llavon::ime::core::Core> core;
+            try {
+                core = load_core(core_config, config_.inference_provider, fallback_reason);
+            } catch (const llavon::ime::core::ModelVocabularyMismatch& error) {
+                if (core_config.model_path == config_.fallback_model_path || !usable_fallback(config_)) throw;
+                std::clog << "[SRV] model " << core_config.model_path.string() << " has " << error.model_tokens()
+                          << " tokens but the tables expect " << error.tokenizer_tokens()
+                          << "; it was built for another base model. Using the installed model "
+                          << config_.fallback_model_path.string() << '\n';
+                const auto incompatible = core_config.model_path;
+                core_config.model_path = config_.fallback_model_path;
+                core_config.inference_provider = detail::resolve_inference_provider(config_.inference_provider);
+                core = load_core(core_config, config_.inference_provider, fallback_reason);
+                // Only once the replacement loaded: drop the stale selection.
+                if (config_.incompatible_model_replaced) {
+                    try {
+                        config_.incompatible_model_replaced(incompatible);
+                    } catch (const std::exception& failure) {
+                        std::clog << "[SRV] unable to clear the incompatible model selection: " << failure.what() << '\n';
+                    }
                 }
             }
+            const auto info = core->inference_runtime_info();
+            RuntimeSnapshot snapshot;
+            snapshot.model_loaded = true;
+            snapshot.configured_provider = std::string(detail::inference_provider_name(config_.inference_provider));
+            snapshot.active_provider = std::string(detail::core_provider_name(info.provider));
+            snapshot.active_backend = std::string(detail::core_backend_name(info.device.backend));
+            snapshot.active_device = !info.device.name.empty() ? info.device.name : info.device.description;
+            snapshot.gpu_offload = info.gpu_offload;
+            snapshot.gpu_fallback = info.fell_back_to_cpu;
+            snapshot.fallback_reason = std::move(fallback_reason);
+            std::lock_guard lock(state_mutex_);
+            core_ = std::move(core);
+            logger_ = std::move(logger);
+            snapshot_ = std::move(snapshot);
+        } catch (const std::exception& error) {
+            std::lock_guard lock(state_mutex_);
+            snapshot_.model_loaded = false;
+            snapshot_.last_error = error.what();
+            throw;
         }
-        std::lock_guard lock(state_mutex_);
-        core_ = std::move(core);
-        logger_ = std::move(logger);
     });
 }
 

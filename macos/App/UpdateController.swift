@@ -85,6 +85,9 @@ final class UpdateController: NSObject, SPUUpdaterDelegate, SPUStandardUserDrive
         else { readyReminder.cancel() }
         withdrawNotification()
         setStatus(readyVersion == nil ? "正在檢查更新…" : "正在開啟安裝與重新啟動提示…")
+        // An LSUIElement input method has no Dock icon; activate explicitly so
+        // Sparkle's update sheet is not buried behind other applications.
+        NSApp.activate(ignoringOtherApps: true)
         updater.checkForUpdates()
     }
 
@@ -116,6 +119,7 @@ final class UpdateController: NSObject, SPUUpdaterDelegate, SPUStandardUserDrive
         guard updater.canCheckForUpdates else { return false }
         // Resume Sparkle's downloaded update into its consent UI, not its
         // immediate-install handler. Authorization still belongs to Sparkle.
+        NSApp.activate(ignoringOtherApps: true)
         updater.checkForUpdates()
         return true
     }
@@ -160,8 +164,10 @@ final class UpdateController: NSObject, SPUUpdaterDelegate, SPUStandardUserDrive
             checkForUpdates(nil)
         default: return ["error": "不支援的設定要求"]
         }
+        EngineBridge.shared.refreshInferenceStatus()
         return ["version": Bundle.main.object(forInfoDictionaryKey: "LlavonIMEDisplayVersion") as? String ?? "開發版本",
                 "context": "InputMethodKit：由應用程式提供游標周圍文字，不需輔助使用權限。",
+                "inference": EngineBridge.shared.inferenceStatusSummary(),
                 "status": status, "enabled": updater != nil, "checks": updater?.automaticallyChecksForUpdates ?? false,
                 "downloads": updater?.automaticallyDownloadsUpdates ?? false,
                 "allowsDownloads": updater?.allowsAutomaticUpdates ?? false, "canCheck": updater?.canCheckForUpdates ?? false,

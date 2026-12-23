@@ -433,6 +433,20 @@ std::size_t Engine::memory_probe_count() const {
     return memory_context_ ? memory_context_->probe_count() : 0;
 }
 
+InferenceStatusSnapshot Engine::inference_status() const {
+    return transport_.inference_status();
+}
+
+void Engine::refresh_inference_status() {
+    if (!transport_.connected()) return;
+    bool expected = false;
+    if (!runtime_info_in_flight_.compare_exchange_strong(expected, true)) return;
+    const std::weak_ptr<bool> alive = alive_;
+    transport_.runtime_info([this, alive](protocol::Message) {
+        if (!alive.expired()) runtime_info_in_flight_.store(false);
+    });
+}
+
 InputSession* Engine::find(ContextId context) {
     const auto it = sessions_.find(context);
     return it == sessions_.end() ? nullptr : it->second.get();

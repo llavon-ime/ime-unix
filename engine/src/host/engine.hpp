@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -123,6 +124,11 @@ public:
     AccessibilityContextState accessibility_state() const;
     AccessibilityContextState memory_context_state() const;
     std::size_t memory_probe_count() const;
+    InferenceStatusSnapshot inference_status() const;
+    // Non-blocking: asks an already-connected service for active backend info
+    // on the transport thread. Never blocks the host main thread or spawns a
+    // service solely for diagnostics.
+    void refresh_inference_status();
 
     // Raw session access for host diagnostics and tests. The engine keeps
     // ownership; prefer the event API for normal operation.
@@ -226,6 +232,7 @@ private:
         std::chrono::steady_clock::time_point recorded_at{};
     };
     std::unordered_map<ContextId, SentHistory> sent_history_;
+    std::atomic<bool> runtime_info_in_flight_{false};
     void remember_sent_message(ContextId context, std::u16string_view committed);
     void read_field_context(ContextId context, InputSession& session, std::size_t limit);
     void inject_sent_history(ContextId context, InputSession& session, std::size_t limit);

@@ -111,12 +111,18 @@ jobs:
           set -euo pipefail
           cmake -S ime-unix-service -B build/ime-unix-service-macos-ci -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_OVERLAY_TRIPLETS="$PWD/ime-unix-service/triplets" \
+            -DVCPKG_TARGET_TRIPLET=arm64-osx-llavon-release \
             -DVCPKG_MANIFEST_FEATURES=llama-metal \
             -DLLAVON_IME_WARNINGS_AS_ERRORS=ON \
             -DIME_UNIX_SERVICE_BUILD_TESTS=ON
           cmake --build build/ime-unix-service-macos-ci --parallel 4
           ctest --test-dir build/ime-unix-service-macos-ci --output-on-failure --timeout 60
+          DESTDIR="${RUNNER_TEMP}/service-stage" cmake --install build/ime-unix-service-macos-ci --prefix /payload
+          test -s "${RUNNER_TEMP}/service-stage/payload/bin/mlx.metallib"
+          rm -rf "${RUNNER_TEMP}/service-stage"
 
       - name: Verify settings requests between the settings program and the input method
         env:
@@ -147,7 +153,7 @@ jobs:
       - name: Register and verify the input source
         run: |
           set -euo pipefail
-          clang -framework Carbon -o "${RUNNER_TEMP}/tis" packaging/macos/tools/tis.c
+          clang -mmacosx-version-min=14.0 -framework Carbon -o "${RUNNER_TEMP}/tis" packaging/macos/tools/tis.c
           "${RUNNER_TEMP}/tis" register "${HOME}/Library/Input Methods/LlavonIME.app"
           "${RUNNER_TEMP}/tis" list com.llavon.inputmethod.LlavonIME
           "${RUNNER_TEMP}/tis" list com.llavon.inputmethod.LlavonIME | grep -q "^com\.llavon\.inputmethod\.LlavonIME"

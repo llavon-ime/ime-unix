@@ -14,7 +14,7 @@
 | Debian 13 | x86_64 | `.deb`（需要 Fcitx5 ≥ 5.1.12、glibc ≥ 2.41） |
 | Fedora 43 | x86_64 | `.rpm` |
 | Arch Linux | x86_64 | AUR `llavon-ime-fcitx5-git` |
-| macOS 13 以上 | Apple Silicon | `.pkg` |
+| macOS 14 以上 | Apple Silicon | `.pkg` |
 
 其他發行版可以自行[從原始碼建置](#從原始碼建置)，但沒有經過測試。
 
@@ -235,7 +235,9 @@ cd ime-unix
 | `LLAVON_IME_SKIP_LORA_TRAINER` | 非空時不安裝 LoRA 訓練器 |
 | `LLAVON_IME_SKIP_MEMSCAN_CAPABILITY` | 非空時不替 memscan 設定 `CAP_SYS_PTRACE` |
 
-#### macOS（Apple Silicon）
+#### macOS（Apple Silicon，macOS 14 以上）
+
+建置 MLX 與預編譯 Metal shader 需要完整版 Xcode（或另行執行 `xcodebuild -downloadComponent MetalToolchain` 取得 `xcrun metal`／`metallib` 工具鏈；僅安裝 Command Line Tools 無法編譯 Metal shader）。
 
 ```bash
 xcode-select --install

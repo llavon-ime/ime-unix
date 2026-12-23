@@ -27,6 +27,7 @@ HostSettingsPage::HostSettingsPage(bool updates, QWidget* parent, QString helper
     auto* summary = card();
     version_ = new QLabel; version_->setObjectName("hostVersion"); version_->setTextFormat(Qt::PlainText); summary->addWidget(version_);
     context_ = new QLabel; context_->setObjectName("hostContext"); context_->setWordWrap(true); context_->setTextFormat(Qt::PlainText); summary->addWidget(context_);
+    inference_ = new QLabel; inference_->setObjectName("hostInference"); inference_->setWordWrap(true); inference_->setTextFormat(Qt::PlainText); summary->addWidget(inference_);
     status_ = new QLabel; status_->setObjectName("hostStatus"); status_->setWordWrap(true); status_->setTextFormat(Qt::PlainText);
     if (updates_) {
         auto* options = card();
@@ -81,6 +82,9 @@ void HostSettingsPage::render(const QJsonObject& state) {
     version_->setText(connected ? QStringLiteral("目前執行版本：%1").arg(state.value("version").toString()) : QStringLiteral("目前執行版本：未連接"));
     context_->setText(state.value("context").toString());
     context_->setVisible(!context_->text().isEmpty());
+    const auto inference = state.value("inference").toString();
+    inference_->setText(inference.isEmpty() ? QString() : QStringLiteral("推論後端：%1").arg(inference));
+    inference_->setVisible(!inference.isEmpty());
     status_->setText(connected ? state.value("status").toString() : state.value("error").toString());
     if (checks_) {
         const QSignalBlocker a(checks_), b(downloads_);

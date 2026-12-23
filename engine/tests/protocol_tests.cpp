@@ -53,6 +53,29 @@ int run_protocol_tests() {
          decoded_commit->context == commit.context && decoded_commit->answer == commit.answer &&
          decoded_commit->entries.size() == 1 && decoded_commit->entries[0].manually_selected;
 
+    const auto runtime_request_bytes = encode(Message{RuntimeInfoRequest{}});
+    ok = ok && equal(runtime_request_bytes, {2, 0, 0, 0, 10, 0});
+    ok = ok && std::holds_alternative<RuntimeInfoRequest>(decode(runtime_request_bytes));
+    RuntimeInfoResponse runtime_response;
+    runtime_response.service_epoch[0] = 0x55;
+    runtime_response.model_loaded = true;
+    runtime_response.configured_provider = "auto";
+    runtime_response.active_provider = "mlx";
+    runtime_response.active_backend = "Metal";
+    runtime_response.active_device = "Apple M4";
+    runtime_response.gpu_offload = true;
+    runtime_response.gpu_fallback = false;
+    runtime_response.fallback_reason = "";
+    runtime_response.last_error = "";
+    const auto runtime_decoded = decode(encode(Message{runtime_response}));
+    const auto* decoded_runtime = std::get_if<RuntimeInfoResponse>(&runtime_decoded);
+    ok = ok && decoded_runtime && decoded_runtime->service_epoch == runtime_response.service_epoch &&
+         decoded_runtime->model_loaded && decoded_runtime->configured_provider == "auto" &&
+         decoded_runtime->active_provider == "mlx" && decoded_runtime->active_backend == "Metal" &&
+         decoded_runtime->active_device == "Apple M4" && decoded_runtime->gpu_offload &&
+         !decoded_runtime->gpu_fallback && decoded_runtime->fallback_reason.empty() &&
+         decoded_runtime->last_error.empty();
+
     auto trailing = bytes;
     trailing.push_back(0);
     bool rejected = false;

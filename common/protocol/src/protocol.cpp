@@ -128,7 +128,7 @@ private:
 
 MessageType read_type(Reader& reader) {
     const auto raw = reader.read_u8();
-    if (raw < 1 || raw > static_cast<std::uint8_t>(MessageType::DiscardCommit))
+    if (raw < 1 || raw > static_cast<std::uint8_t>(MessageType::RuntimeInfo))
         fail("unknown protocol message type: " + std::to_string(raw));
     return static_cast<MessageType>(raw);
 }
@@ -245,6 +245,7 @@ MessageType message_type(const Message& message) {
         else if constexpr (std::is_same_v<T, ShutdownRequest> || std::is_same_v<T, ShutdownResponse>) return MessageType::Shutdown;
         else if constexpr (std::is_same_v<T, RecordCommitRequest> || std::is_same_v<T, RecordCommitResponse>) return MessageType::RecordCommit;
         else if constexpr (std::is_same_v<T, DiscardCommitRequest> || std::is_same_v<T, DiscardCommitResponse>) return MessageType::DiscardCommit;
+        else if constexpr (std::is_same_v<T, RuntimeInfoRequest> || std::is_same_v<T, RuntimeInfoResponse>) return MessageType::RuntimeInfo;
         else return MessageType::Error;
     }, message);
 }
@@ -294,6 +295,22 @@ ByteVector encode(const Message& message) {
         else if constexpr (std::is_same_v<T, DiscardCommitResponse>) {
             if (is_zero(value.event_id)) fail("discard response has no event id");
             type(payload, MessageType::DiscardCommit); u8(payload, 1); id(payload, value.event_id); u8(payload, value.discarded);
+        }
+        else if constexpr (std::is_same_v<T, RuntimeInfoRequest>) {
+            type(payload, MessageType::RuntimeInfo); u8(payload, 0);
+        }
+        else if constexpr (std::is_same_v<T, RuntimeInfoResponse>) {
+            type(payload, MessageType::RuntimeInfo); u8(payload, 1);
+            id(payload, value.service_epoch);
+            u8(payload, value.model_loaded);
+            text8(payload, value.configured_provider, "configured provider");
+            text8(payload, value.active_provider, "active provider");
+            text8(payload, value.active_backend, "active backend");
+            text8(payload, value.active_device, "active device");
+            u8(payload, value.gpu_offload);
+            u8(payload, value.gpu_fallback);
+            text8(payload, value.fallback_reason, "fallback reason");
+            text8(payload, value.last_error, "last error");
         }
         else if constexpr (std::is_same_v<T, Error>) { const auto raw = static_cast<std::uint8_t>(value.code); if (raw < 1 || raw > 9) fail("unknown error code"); type(payload, MessageType::Error); u8(payload, raw); id(payload, value.session_id); u64(payload, value.request_id); u64(payload, value.buffer_revision); text8(payload, value.message, "error message"); }
     }, message);
@@ -349,6 +366,29 @@ Message decode(const ByteVector& frame) {
                 reader.done(); return value;
             }
             fail("unknown DiscardCommit payload kind");
+        }
+        case MessageType::RuntimeInfo: {
+            const auto kind = reader.read_u8();
+            if (kind == 0) {
+                reader.done();
+                return RuntimeInfoRequest{};
+            }
+            if (kind == 1) {
+                RuntimeInfoResponse value;
+                value.service_epoch = reader.read_id();
+                value.model_loaded = reader.read_u8() != 0;
+                value.configured_provider = reader.read_utf8("configured provider");
+                value.active_provider = reader.read_utf8("active provider");
+                value.active_backend = reader.read_utf8("active backend");
+                value.active_device = reader.read_utf8("active device");
+                value.gpu_offload = reader.read_u8() != 0;
+                value.gpu_fallback = reader.read_u8() != 0;
+                value.fallback_reason = reader.read_utf8("fallback reason");
+                value.last_error = reader.read_utf8("last error");
+                reader.done();
+                return value;
+            }
+            fail("unknown RuntimeInfo payload kind");
         }
         case MessageType::Error: { const auto raw = reader.read_u8(); if (raw < 1 || raw > 9) fail("unknown protocol error code"); Error value; value.code = static_cast<ErrorCode>(raw); value.session_id = reader.read_id(); value.request_id = reader.read_u64(); value.buffer_revision = reader.read_u64(); value.message = reader.read_utf8("error message"); reader.done(); return value; }
     }

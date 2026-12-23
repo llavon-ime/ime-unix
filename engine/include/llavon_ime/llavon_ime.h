@@ -188,6 +188,12 @@ size_t lv_config_schema_json(char* buffer, size_t capacity);
 int32_t lv_engine_accessibility_availability(lv_engine* engine);
 size_t lv_engine_accessibility_detail(lv_engine* engine, char* buffer, size_t capacity);
 
+/* Non-blocking inference backend status JSON (active provider, device, fallback
+ * reason, or last error). Call `lv_engine_refresh_inference_status` to ask an
+ * already-connected service for fresh runtime metadata on the background thread. */
+size_t lv_engine_inference_status_json(lv_engine* engine, char* buffer, size_t capacity);
+void lv_engine_refresh_inference_status(lv_engine* engine);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
